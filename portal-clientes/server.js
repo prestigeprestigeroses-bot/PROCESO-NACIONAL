@@ -281,7 +281,7 @@ app.post('/api/login', async (req, res) => {
   } catch (e) { fail(res, e, 401); }
 });
 app.post('/api/logout', (_req, res) => { res.setHeader('Set-Cookie', 'portal_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true }); });
-app.get('/api/catalog', auth('customer'), async (req, res) => { try { res.json({ colors: await availability(), prices: await prices(pool, req.session.id), automaticWhatsApp: Boolean(whatsapp.customerConfig()) }); } catch (e) { fail(res, e, 500); } });
+app.get('/api/catalog', auth('customer'), async (req, res) => { try { res.json({ colors: await availability(), prices: await prices(pool, req.session.id), automaticWhatsApp: Boolean(whatsapp.customerConfig()), pricingPolicy: 'locked_by_grade' }); } catch (e) { fail(res, e, 500); } });
 app.get('/api/catalog/events', auth('customer'), (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
   res.flushHeaders();
@@ -290,7 +290,27 @@ app.get('/api/catalog/events', auth('customer'), (req, res) => {
   const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 25000);
   req.on('close', () => { clearInterval(heartbeat); catalogListeners.delete(res); });
 });
-app.get('/api/my-orders', auth('customer'), async (req, res) => { try { const { rows } = await pool.query(`SELECT o.*,COALESCE(json_agg(json_build_object('color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal)) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o LEFT JOIN portal_order_items i ON i.order_id=o.id WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.id DESC`, [req.session.id]); res.json(rows); } catch (e) { fail(res, e, 500); } });
+app.get('/api/my-orders', auth('customer'), async (req, res) => { try { const { rows } = await pool.query(`SELECT o.*,COALESCE(json_agg(json_build_object('color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal,'price_per_bunch',i.price_per_bunch) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o LEFT JOIN portal_order_items i ON i.order_id=o.id WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.id DESC`, [req.session.id]); res.json(rows); } catch (e) { fail(res, e, 500); } });
+app.post('/api/my-orders/:id/cancel', auth('customer'), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Pedido no válido.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const { rows } = await client.query('SELECT status,modifications_locked FROM portal_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE', [id, req.session.id]);
+    if (!rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Pedido no encontrado.' }); }
+    if (!['PENDIENTE', 'APROBADO'].includes(rows[0].status)) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Este pedido ya está cerrado y no se puede cancelar.' }); }
+    if (rows[0].modifications_locked) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'El pedido ya está en preparación. Comunícate con el administrador para cancelarlo.' }); }
+    await client.query("UPDATE portal_orders SET status='CANCELADO',rejection_reason='Cancelado por el cliente',decided_at=NOW(),updated_at=NOW() WHERE id=$1", [id]);
+    await client.query('DELETE FROM portal_inventory_reservations WHERE order_id=$1', [id]);
+    await client.query("UPDATE portal_whatsapp_notifications SET status='CANCELADO',updated_at=NOW() WHERE order_id=$1 AND status<>'SOLICITADO'", [id]);
+    await client.query("UPDATE portal_customer_notifications SET status='CANCELADO',updated_at=NOW() WHERE order_id=$1 AND status<>'SOLICITADO'", [id]);
+    await client.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ id, status: 'CANCELADO' });
+  } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); } finally { client.release(); }
+});
 app.post('/api/orders', auth('customer'), async (req, res) => {
   if (!whatsapp.customerConfig()) return res.status(503).json({ error: 'La confirmación automática de WhatsApp aún no está configurada. Comunícate con el administrador.' });
   const client = await pool.connect();
@@ -324,6 +344,11 @@ app.post('/api/orders', auth('customer'), async (req, res) => {
     const allocations = allocateReservations(catalog, requestedItems, assortedColors);
     const previousItems = existing ? (await client.query('SELECT id,color,grade,price_per_bunch FROM portal_order_items WHERE order_id=$1 ORDER BY id', [existing.id])).rows : [];
     const { additions, previousByKey, addedTotal } = planAdditions(requested, previousItems, p);
+    if (req.body.expectedAddedTotal != null && Number(req.body.expectedAddedTotal) !== addedTotal) {
+      const error = new Error('El precio del pedido cambió. Revisa los valores actualizados antes de confirmar.');
+      error.code = 'PRICE_CHANGED';
+      throw error;
+    }
     const addedNotes = String(req.body.notes || '').trim().slice(0, 1000);
     let orderId, revision, total, orderHour;
     if (existing) {
@@ -352,7 +377,7 @@ app.post('/api/orders', auth('customer'), async (req, res) => {
     broadcastCatalogChanged();
     void processWhatsAppQueue();
     void processCustomerWhatsAppQueue();
-  } catch (e) { await client.query('ROLLBACK'); fail(res, e, ['INSUFFICIENT_INVENTORY', 'ORDER_LOCKED'].includes(e.code) ? 409 : 400); } finally { client.release(); }
+  } catch (e) { await client.query('ROLLBACK'); fail(res, e, ['INSUFFICIENT_INVENTORY', 'ORDER_LOCKED', 'PRICE_CHANGED'].includes(e.code) ? 409 : 400); } finally { client.release(); }
 });
 app.get('/api/admin', auth('admin'), async (_req, res) => {
   try {

@@ -6,9 +6,13 @@ function customerPrices(basePrices, customerName, loginIdentifier) {
 
 function planAdditions(requested, previousItems, prices) {
   const previousByKey = new Map(previousItems.map(item => [`${item.color}|${item.grade}`, item]));
+  const previousByGrade = new Map();
+  for (const item of previousItems) {
+    if (!previousByGrade.has(item.grade)) previousByGrade.set(item.grade, Number(item.price_per_bunch));
+  }
   const additions = [...requested].map(([key, bunches]) => {
     const [color, grade] = key.split('|');
-    const price = Number(previousByKey.get(key)?.price_per_bunch ?? prices[grade]);
+    const price = Number(previousByGrade.get(grade) ?? prices[grade]);
     if (!Number.isFinite(price) || price <= 0) throw new Error(`Falta configurar el precio de ${grade}.`);
     return { color, grade, bunches, price, subtotal: bunches * price };
   });
