@@ -16,7 +16,7 @@ function updatePickupHours() {
   pickupHourSelect.replaceChildren(new Option(date ? 'Selecciona la hora' : 'Elige primero el día', ''));
   pickupHourSelect.disabled = !date;
   $('existing-order-hint').textContent = '';
-  if (!date) return;
+  if (!date) { if ($('review-dialog').open) { renderReviewSummary(); renderCart(); } return; }
   const day = new Date(`${date}T12:00:00Z`).getUTCDay();
   const lastHour = day === 2 ? 14 : 13;
   for (let hour = 6; hour <= lastHour; hour += 1) pickupHourSelect.add(new Option(new Intl.DateTimeFormat('es-CO', { hour: 'numeric', hour12: true, timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 1, hour))), String(hour)));
@@ -26,6 +26,7 @@ function updatePickupHours() {
     pickupHourSelect.disabled = true;
     $('existing-order-hint').textContent = existing.modifications_locked ? `El pedido #${existing.id} ya está en preparación y no admite más productos para este día.` : `Ya tienes el pedido #${existing.id} para este día. Los productos nuevos se agregarán a ese pedido y se conservará la hora de recogida.`;
   } else if ([...pickupHourSelect.options].some(option => option.value === previous)) pickupHourSelect.value = previous;
+  if ($('review-dialog').open) { renderReviewSummary(); renderCart(); }
   syncOrderState();
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
@@ -40,6 +41,31 @@ function cartKey(color, grade) { return `${color}|${grade}`; }
 function existingPickupOrder(date) {
   return myOrders.filter(order => order.status === 'APROBADO' && String(order.pickup_date || '').slice(0, 10) === date)
     .sort((a, b) => Number(a.id) - Number(b.id))[0] || null;
+}
+function priceForPickup(grade) {
+  const prior = existingPickupOrder($('pickup-date').value)?.items?.find(item => item.grade === grade);
+  const lockedPrice = Number(prior?.price_per_bunch);
+  return prior && Number.isFinite(lockedPrice) && lockedPrice > 0 ? lockedPrice : Number(prices[grade] || 0);
+}
+function renderReviewSummary() {
+  const existing = existingPickupOrder($('pickup-date').value);
+  const additions = [...cart].map(([key, quantity]) => {
+    const [color, grade] = key.split('|');
+    return { color, grade, quantity, price: priceForPickup(grade) };
+  });
+  const addedTotal = additions.reduce((sum, item) => sum + item.quantity * item.price, 0);
+  const priorPrices = new Map();
+  for (const { grade } of additions) {
+    const previous = existing?.items?.find(item => item.grade === grade);
+    if (previous && Number(previous.price_per_bunch) !== Number(prices[grade])) priorPrices.set(grade, Number(previous.price_per_bunch));
+  }
+  const products = additions.map(({ color, grade, quantity, price }) => {
+    const background = color === 'COLORES SURTIDOS' ? rainbow : (colorTints[color] || '#f7eff2');
+    return `<div class="review-product" style="--review-tint:${background}"><div class="review-product-name"><span class="review-swatch" style="background:${color === 'COLORES SURTIDOS' ? rainbow : (swatches[color] || '#ddd')}"></span><div><strong>${esc(color)}</strong><small>${esc(gradeNames[grade] || grade)}</small></div></div><div class="review-product-numbers"><span>${unit(grade, quantity)}</span><small>${format(price)} / ${priceUnit(grade)}</small><strong>${format(quantity * price)}</strong></div></div>`;
+  }).join('');
+  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Este pedido conserva el precio anterior.</strong><p>Aunque la tabla muestra el precio actual, los productos que agregues de estas categorías se cobrarán así:</p><ul>${[...priorPrices].map(([grade, price]) => `<li>${esc(gradeNames[grade] || grade)}: <strong>${format(price)} / ${priceUnit(grade)}</strong></li>`).join('')}</ul></div>` : '';
+  const total = existing ? `<div class="review-total"><span>Productos que agregas</span><strong>${format(addedTotal)}</strong></div><div class="review-total review-total--accumulated"><span>Nuevo total del pedido</span><strong>${format(Number(existing.total) + addedTotal)}</strong></div>` : `<div class="review-total"><span>Total estimado</span><strong>${format(addedTotal)}</strong></div>`;
+  $('review-items').innerHTML = `${notice}<div class="review-list">${products}</div>${total}`;
 }
 function cartIssue() {
   const byColor = new Map(catalog.map(row => [row.color, row]));
@@ -109,7 +135,7 @@ function setQuantity(color, grade, value) {
   if (issue && quantity > previous) { if (previous) cart.set(key, previous); else cart.delete(key); toast(issue); }
   renderCatalog();
 }
-function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => sum+n*(prices[key.split('|')[1]]||0),0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || !count); }
+function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => sum+n*priceForPickup(key.split('|')[1]),0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || !count); }
 async function loadCatalog() {
   const priorIssue = cartIssue();
   const data = await api('/api/catalog'); catalog = data.colors; prices = data.prices; automaticWhatsApp = data.automaticWhatsApp; previewMode = Boolean(data.previewMode);
@@ -121,6 +147,7 @@ async function loadCatalog() {
   $('color-options').innerHTML = available.map(row => `<button type="button" class="color-option ${row.color === 'COLORES SURTIDOS' ? 'assorted' : ''}" data-color-option="${esc(row.color)}" style="background-color:${colorTints[row.color] || '#fff'}"><span class="swatch" style="background:${swatches[row.color] || '#ddd'}"></span>${esc(row.color)}</button>`).join('');
   if ([...picker.options].some(option => option.value === selected)) picker.value = selected;
   renderCatalog();
+  if ($('review-dialog').open) renderReviewSummary();
   if (!priorIssue && cartIssue()) toast('El inventario cambió. Ajusta tu pedido antes de continuar.');
 }
 async function loadMyOrders() {
@@ -140,6 +167,7 @@ async function loadMyOrders() {
     if (order.modifications_locked && order.status === 'APROBADO') card.insertAdjacentHTML('beforeend', '<p class="pickup-summary">En preparación: ya no se pueden agregar productos.</p>');
   }
   if ($('review-dialog').open) updatePickupHours();
+  else renderCart();
 }
 function orderProductsHtml(items) {
   const groups = new Map();
@@ -294,8 +322,15 @@ $('quantity-form').addEventListener('submit', event => {
 $('color-select').addEventListener('change', renderCatalog);
 $('color-options').addEventListener('click', e => { const option = e.target.closest('[data-color-option]'); if (!option) return; $('color-select').value = option.dataset.colorOption; $('color-menu').open = false; renderCatalog(); });
 $('refresh').addEventListener('click', async () => { try { await loadCatalog(); toast('Inventario actualizado.'); } catch(e) { toast(e.message); } });
-$('review').addEventListener('click', () => { $('review-items').innerHTML=`<div class="review-list">${[...cart].map(([key,n])=>{const [color,grade]=key.split('|');const background=color === 'COLORES SURTIDOS' ? rainbow : (colorTints[color] || '#f7eff2');return `<div class="review-product" style="--review-tint:${background}"><div class="review-product-name"><span class="review-swatch" style="background:${color === 'COLORES SURTIDOS' ? rainbow : (swatches[color] || '#ddd')}"></span><div><strong>${esc(color)}</strong><small>${esc(gradeNames[grade] || grade)}</small></div></div><div class="review-product-numbers"><span>${unit(grade,n)}</span><strong>${format(n*prices[grade])}</strong></div></div>`;}).join('')}</div><div class="review-total"><span>Total estimado</span><strong>${$('cart-total').textContent}</strong></div>`; $('order-error').textContent=''; const today = new Date(); $('pickup-date').min = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`; $('review-dialog').showModal(); syncOrderState(); });
-$('review').addEventListener('click', updatePickupHours);
+$('review').addEventListener('click', () => {
+  $('order-error').textContent = '';
+  const today = new Date();
+  $('pickup-date').min = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  $('review-dialog').showModal();
+  updatePickupHours();
+  renderReviewSummary();
+  syncOrderState();
+});
 $('submit-order').addEventListener('click', async () => {
   if (ordering) return;
   ordering = true;
@@ -307,7 +342,8 @@ $('submit-order').addEventListener('click', async () => {
     const issue = syncOrderState();
     if (issue) throw new Error(issue);
     const items = [...cart].map(([key,bunches]) => { const [color,grade] = key.split('|'); return { color,grade,bunches }; });
-    const result = await api('/api/orders', { method:'POST', body:JSON.stringify({ items, notes:$('order-notes').value, pickupDate:date, pickupHour:hour }) });
+    const expectedAddedTotal = items.reduce((sum, item) => sum + item.bunches * priceForPickup(item.grade), 0);
+    const result = await api('/api/orders', { method:'POST', body:JSON.stringify({ items, notes:$('order-notes').value, pickupDate:date, pickupHour:hour, expectedAddedTotal }) });
     cart.clear();
     $('review-dialog').close();
     $('order-notes').value = ''; $('pickup-date').value = ''; updatePickupHours();
@@ -316,11 +352,11 @@ $('submit-order').addEventListener('click', async () => {
     $('order-success-message').textContent = previewMode ? 'Pedido de muestra guardado. No se envió ningún WhatsApp.' : result.updated ? 'Agregamos los productos al mismo pedido. Te enviaremos el resumen actualizado por WhatsApp.' : 'Tu pedido quedó aprobado. Te enviaremos la confirmación por WhatsApp.';
     $('order-success-dialog').showModal();
     void Promise.all([loadCatalog(), loadMyOrders()]).catch(() => toast('Actualiza la página para ver el pedido y la disponibilidad.'));
-  } catch (error) { if (error.status === 409) await Promise.all([loadCatalog(), loadMyOrders()]).catch(() => {}); $('order-error').textContent = error.message; }
+  } catch (error) { if (error.status === 409) { await loadMyOrders().catch(() => {}); await loadCatalog().catch(() => {}); } $('order-error').textContent = error.message; }
   finally { ordering = false; syncOrderState(false); }
 });
 $('close-order-success').addEventListener('click', () => $('order-success-dialog').close());
-$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); await api('/api/admin/prices',{method:'PUT',body:JSON.stringify(values)}); $('prices-message').textContent='Precios guardados para todos los clientes.'; } catch(err) { $('prices-message').textContent=err.message; } });
+$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); await api('/api/admin/prices',{method:'PUT',body:JSON.stringify(values)}); $('prices-message').textContent='Lista general actualizada. Los pedidos abiertos conservan sus precios por categoría.'; } catch(err) { $('prices-message').textContent=err.message; } });
 $('customer-form').addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/admin/customers',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}); e.target.reset(); $('customer-message').textContent='Cliente creado. Comparte sus datos de acceso por privado.'; await loadAdmin(); } catch(err) { $('customer-message').textContent=err.message; } });
 $('admin-customers').addEventListener('click', e => { const button = e.target.closest('[data-edit-customer]'); if (!button) return; const customer = adminCustomers.find(row => String(row.id) === button.dataset.editCustomer); if (!customer) return; const form = $('edit-customer-form'); form.elements.id.value = customer.id; form.elements.name.value = customer.name; form.elements.phone.value = customer.phone; form.elements.loginIdentifier.value = customer.login_identifier || ''; form.elements.password.value = ''; $('edit-customer-error').textContent = ''; $('edit-customer-dialog').showModal(); });
 $('admin-customers').addEventListener('click', async e => { const button = e.target.closest('[data-delete-customer]'); if (!button) return; const customer = adminCustomers.find(row => String(row.id) === button.dataset.deleteCustomer); if (!customer) return; const count = Number(customer.order_count || 0); if (!confirm(`¿Eliminar a ${customer.name} y sus ${count} pedido(s)? Esta acción no se puede deshacer.`)) return; button.disabled = true; try { await api(`/api/admin/customers/${customer.id}`, { method:'DELETE' }); await loadAdmin(); toast('Cliente y pedidos eliminados.'); } catch (error) { toast(error.message); button.disabled = false; } });

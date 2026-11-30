@@ -151,3 +151,9 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
   .order-matrix .matrix-cell .mobile-picked{position:absolute;left:-3px;bottom:-5px;max-width:calc(100% + 6px);padding:1px 3px;border-radius:4px;background:#226c43;color:#fff;font-size:7px;font-weight:800;white-space:nowrap}
   .order-matrix .matrix-empty{height:49px;background:#f1f3f2;border-color:#dce2de;color:#b9c1bc}
 }
+.review-product-numbers small{color:#4c6554;font-size:11px}
+.review-price-notice{margin:12px 0;padding:12px 14px;border:1px solid #deb866;border-radius:12px;background:#fff4d7;color:#5d4515;font-size:13px;line-height:1.45}
+.review-price-notice strong{color:#513c13}
+.review-price-notice p{margin:5px 0}
+.review-price-notice ul{margin:6px 0 0;padding-left:18px}
+.review-total--accumulated{margin-top:8px;background:#d9efdf;border-color:#88c59e}
