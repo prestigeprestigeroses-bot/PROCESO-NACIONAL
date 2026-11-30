@@ -128,8 +128,12 @@ async function loadCatalog() {
 async function loadMyOrders() {
   myOrders = await api('/api/my-orders');
   const container = $('my-orders');
+  const historyOpen = container.querySelector('.order-history')?.open || false;
   const openShipped = new Set([...container.querySelectorAll('details.order-card--shipped[open]')].map(card => card.id));
-  container.innerHTML = myOrders.map(order => orderHtml(order,false)).join('') || '<p>Aún no tienes pedidos.</p>';
+  const shippedOrders = myOrders.filter(order => ['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status));
+  const currentOrders = myOrders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status));
+  container.innerHTML = (currentOrders.map(order => orderHtml(order,false)).join('') || '<p>No tienes pedidos activos.</p>')
+    + (shippedOrders.length ? `<details class="order-history" ${historyOpen ? 'open' : ''}><summary><span>Historial de pedidos despachados</span><small>${shippedOrders.length} pedido${shippedOrders.length === 1 ? '' : 's'}</small></summary><div class="orders">${shippedOrders.map(order => orderHtml(order,false)).join('')}</div></details>` : '');
   for (const order of myOrders) {
     const card = container.querySelector(`#order-${order.id}`);
     if (!card) continue;
@@ -211,27 +215,36 @@ async function loadAdminInventory() {
 }
 function renderAdminOrders(orders) {
   const container = $('admin-orders');
-  const previousGroups = [...container.querySelectorAll('.order-day')];
+  const previousGroups = [...container.querySelectorAll('.order-day:not([data-history])')];
   const openDays = new Set(previousGroups.filter(group => group.open).map(group => group.dataset.day));
+  const openHistoryDays = new Set([...container.querySelectorAll('.order-day[data-history][open]')].map(group => group.dataset.day));
+  const historyOpen = container.querySelector('.order-history')?.open || false;
   const openShipped = new Set([...container.querySelectorAll('details.order-card--shipped[open]')].map(card => card.id));
-  const grouped = new Map();
-  for (const order of orders) {
-    const day = order.pickup_date ? String(order.pickup_date).slice(0,10) : 'Sin fecha';
-    if (!grouped.has(day)) grouped.set(day, []);
-    grouped.get(day).push(order);
-  }
-  const days = [...grouped.keys()].sort((a,b) => a === 'Sin fecha' ? 1 : b === 'Sin fecha' ? -1 : a.localeCompare(b));
+  const shippedOrders = orders.filter(order => ['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status));
+  const currentOrders = orders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status));
   const target = new URLSearchParams(location.search).get('pedido');
   const targetOrder = orders.find(order => String(order.id) === target);
   const targetDay = targetOrder ? (targetOrder.pickup_date ? String(targetOrder.pickup_date).slice(0,10) : 'Sin fecha') : null;
-  const defaultDay = days.find(day => grouped.get(day).some(order => order.status === 'PENDIENTE')) || days[0];
-  container.innerHTML = days.map(day => {
-    const dayOrders = grouped.get(day);
-    const pending = dayOrders.filter(order => order.status === 'PENDIENTE').length;
-    const label = day === 'Sin fecha' ? day : new Date(`${day}T12:00:00Z`).toLocaleDateString('es-CO', { weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:'UTC' });
-    const open = day === targetDay || (previousGroups.length ? openDays.has(day) : day === defaultDay);
-    return `<details class="order-day" data-day="${esc(day)}" ${open ? 'open' : ''}><summary><span>${esc(label)}</span><span class="day-count">${dayOrders.length} pedido${dayOrders.length === 1 ? '' : 's'}${pending ? ` · ${pending} pendiente${pending === 1 ? '' : 's'}` : ''}</span></summary><div class="orders">${dayOrders.map(order => orderHtml(order,true)).join('')}</div></details>`;
-  }).join('') || '<p>Aún no hay pedidos.</p>';
+  const targetShipped = targetOrder && ['DESPACHADO', 'DESPACHADO_MANUAL'].includes(targetOrder.status);
+  const renderDays = (source, history) => {
+    const grouped = new Map();
+    for (const order of source) {
+      const day = order.pickup_date ? String(order.pickup_date).slice(0,10) : 'Sin fecha';
+      if (!grouped.has(day)) grouped.set(day, []);
+      grouped.get(day).push(order);
+    }
+    const days = [...grouped.keys()].sort((a,b) => a === 'Sin fecha' ? 1 : b === 'Sin fecha' ? -1 : a.localeCompare(b));
+    const defaultDay = days.find(day => grouped.get(day).some(order => order.status === 'PENDIENTE')) || days[0];
+    return days.map(day => {
+      const dayOrders = grouped.get(day);
+      const pending = dayOrders.filter(order => order.status === 'PENDIENTE').length;
+      const label = day === 'Sin fecha' ? day : new Date(`${day}T12:00:00Z`).toLocaleDateString('es-CO', { weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:'UTC' });
+      const open = (day === targetDay && history === targetShipped) || (history ? openHistoryDays.has(day) : previousGroups.length ? openDays.has(day) : day === defaultDay);
+      return `<details class="order-day" data-day="${esc(day)}" ${history ? 'data-history="true"' : ''} ${open ? 'open' : ''}><summary><span>${esc(label)}</span><span class="day-count">${dayOrders.length} pedido${dayOrders.length === 1 ? '' : 's'}${pending ? ` · ${pending} pendiente${pending === 1 ? '' : 's'}` : ''}</span></summary><div class="orders">${dayOrders.map(order => orderHtml(order,true)).join('')}</div></details>`;
+    }).join('');
+  };
+  container.innerHTML = (renderDays(currentOrders, false) || '<p>No hay pedidos activos.</p>')
+    + (shippedOrders.length ? `<details class="order-history" ${historyOpen || targetShipped ? 'open' : ''}><summary><span>Historial de pedidos despachados</span><small>${shippedOrders.length} pedido${shippedOrders.length === 1 ? '' : 's'}</small></summary><div class="orders">${renderDays(shippedOrders, true)}</div></details>` : '');
   for (const order of orders) {
     const card = container.querySelector(`#order-${order.id}`);
     if (!card) continue;
@@ -251,7 +264,7 @@ async function loadAdmin() {
   automaticWhatsApp = data.automaticWhatsApp;
   $('whatsapp-state').textContent = automaticWhatsApp ? 'Cada pedido nuevo se aprueba al registrarse. Se solicita un aviso a tu WhatsApp y una confirmación al cliente.' : 'La confirmación automática no está configurada: ' + data.whatsappConfigurationIssues.join('; ');
   $('prices-form').innerHTML = gradeOrder.map(g => `<label>${gradeNames[g]} · COP / ${priceUnit(g)}<input name="${g}" type="number" min="1" step="1" value="${prices[g] || ''}" required></label>`).join('') + '<button class="primary">Guardar precios</button>';
-  $('pending-count').textContent = data.orders.length;
+  $('pending-count').textContent = data.orders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status)).length;
   renderAdminOrders(data.orders);
   const target = new URLSearchParams(location.search).get('pedido');
   if (target && /^\d+$/.test(target)) { const card = $('admin-orders').querySelector(`#order-${target}`); if (card) { card.classList.add('highlighted-order'); if (!loadAdmin.highlighted) { card.scrollIntoView({ behavior:'smooth', block:'center' }); loadAdmin.highlighted = true; } } }

@@ -32,13 +32,23 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .matrix-cell{display:grid;grid-template-columns:24px 38px 24px;justify-content:center;align-content:center;column-gap:3px;row-gap:5px}.matrix-cell button{min-width:0;width:24px;height:28px;padding:0}.matrix-cell input{width:38px;min-width:0;padding:3px 0}.matrix-cell small{grid-column:1/-1;width:auto;white-space:nowrap}.order-matrix td{min-width:102px}@media(max-width:740px){.order-matrix{min-width:690px}.order-matrix thead th:not(:first-child){min-width:108px}.matrix-cell{grid-template-columns:22px 34px 22px;column-gap:2px;padding:5px 3px}.matrix-cell button{width:22px}.matrix-cell input{width:34px}}
 .portal-legal-links{max-width:1120px;margin:8px auto 110px;padding:0 20px;display:flex;flex-wrap:wrap;justify-content:center;gap:12px 24px;font-size:13px}.portal-legal-links a{color:#246548;text-decoration:underline}
 .order-day{background:#fff;border:1px solid #e7cbd4;border-radius:16px;overflow:hidden}
-.order-day summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;padding:16px 20px;font-weight:800;color:#54263a;list-style:none}
-.order-day summary::-webkit-details-marker{display:none}
-.order-day summary::before{content:'▸';color:#9b4564;font-size:18px}
-.order-day[open] summary::before{content:'▾'}
-.order-day summary span:first-child{flex:1;text-transform:capitalize}
+.order-day>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;padding:16px 20px;font-weight:800;color:#54263a;list-style:none}
+.order-day>summary::-webkit-details-marker{display:none}
+.order-day>summary::before{content:'▸';color:#9b4564;font-size:18px}
+.order-day[open]>summary::before{content:'▾'}
+.order-day>summary span:first-child{flex:1;text-transform:capitalize}
 .order-day .day-count{font-size:13px;font-weight:700;color:#7e5363;text-align:right}
 .order-day>.orders{padding:0 14px 14px}
+.order-history{margin-top:14px;border:1px solid #d4c7cb;border-radius:16px;background:#f4f0f1;overflow:hidden}
+.order-history>summary{display:flex;align-items:center;gap:10px;padding:17px 20px;cursor:pointer;list-style:none;color:#65404c;font-weight:800}
+.order-history>summary::-webkit-details-marker{display:none}
+.order-history>summary::before{content:'▸';font-size:18px;color:#8a5967}
+.order-history[open]>summary::before{content:'▾'}
+.order-history>summary span{flex:1}
+.order-history>summary small{font-size:13px;color:#755e65}
+.order-history>.orders{padding:0 14px 14px}
+.order-history .order-day{background:#fffafa}
+@media(max-width:600px){.order-history>summary{padding:14px}.order-history>.orders{padding:0 8px 8px}}
 #order-success-dialog{width:min(520px,calc(100vw - 24px));border:1px solid #a8d6b6;border-radius:22px;padding:0;box-shadow:0 24px 75px #163f2a4d}
 #order-success-dialog::backdrop{background:#123623a8}
 .order-success{padding:32px 28px;text-align:center;background:linear-gradient(160deg,#fafffa,#e0f3e5)}
@@ -47,7 +57,7 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .order-success p{font-size:16px;color:#345847;margin:10px 0}
 .order-success #order-success-summary{font-size:19px;font-weight:800;color:#1e5036}
 .order-success .primary{width:100%;margin-top:18px}
-@media(max-width:600px){.order-day summary{padding:14px;align-items:flex-start}.order-day .day-count{max-width:120px}.order-day>.orders{padding:0 8px 8px}.order-success{padding:28px 20px}}
+@media(max-width:600px){.order-day>summary{padding:14px;align-items:flex-start}.order-day .day-count{max-width:120px}.order-day>.orders{padding:0 8px 8px}.order-success{padding:28px 20px}}
 .matrix-scroll-hint{display:none}
 @media(max-width:740px){.matrix-scroll-hint{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 9px;padding:10px 13px;border:1px solid #abd4b8;border-radius:12px;background:#e1f2e7;color:#195d3a;font-size:13px;font-weight:700;line-height:1.35}.matrix-scroll-hint span{flex:none;font-size:24px;line-height:1}}
 @media(max-width:740px){
