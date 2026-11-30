@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const format = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(n || 0));
 const gradeNames = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', EUCALIPTO: 'Eucalipto', 'EXPORTACION GRANEL': 'Exportación granel' };
 const gradeOrder = ['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL', 'EUCALIPTO'];
+const matrixGradeOrder = ['NACIONAL', 'NACIONAL GRANEL', 'BAJAS', 'BAJAS GRANEL', 'EUCALIPTO'];
 const priceUnit = grade => grade === 'EUCALIPTO' ? 'tallo' : (grade === 'NACIONAL GRANEL' || grade === 'BAJAS GRANEL' ? 'tabaco' : 'ramo');
 const unit = (grade, quantity) => grade === 'EUCALIPTO' ? `${quantity} ${quantity === 1 ? 'tallo' : 'tallos'}` : `${quantity} ${quantity === 1 ? 'ramo' : 'ramos'}`;
 let myOrders = [];
@@ -70,12 +71,9 @@ function syncOrderState(updateError = true) {
 function renderCatalog() {
   const available = catalog;
   if (!available.length) { $('catalog').innerHTML = '<p class="catalog-hint">No hay flor disponible por ahora.</p>'; renderCart(); return; }
-  $('catalog').innerHTML = `<p class="matrix-scroll-hint">Desliza hacia la derecha para ver más categorías <span aria-hidden="true">→</span></p><div class="order-matrix-scroll"><table class="order-matrix"><thead><tr><th scope="col">Color</th>${gradeOrder.map(grade => `<th scope="col"><span>${esc(gradeNames[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr></thead><tbody>${available.map(row => `<tr><th scope="row"><span class="matrix-color"><span class="swatch" style="background:${row.color === 'COLORES SURTIDOS' ? rainbow : (swatches[row.color] || '#ddd')}"></span>${esc(row.color)}</span></th>${gradeOrder.map(grade => { const eucalyptus = row.color === 'EUCALIPTO' && grade === 'EUCALIPTO', stock = row.grades[grade]?.bunches || 0, qty = cart.get(cartKey(row.color,grade)) || 0, limit = eucalyptus ? 10000 : stock; return `<td>${stock || eucalyptus || qty ? `<div class="matrix-cell ${eucalyptus ? 'matrix-cell--free' : ''} ${qty ? 'matrix-cell--selected' : ''}"><button data-action="minus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty ? '' : 'disabled'} aria-label="Quitar ${esc(gradeNames[grade])} de ${esc(row.color)}">−</button><input data-color="${esc(row.color)}" data-grade="${esc(grade)}" type="number" inputmode="numeric" min="0" max="${limit}" value="${qty}" aria-label="${eucalyptus ? 'Tallos de eucalipto' : `Ramos de ${esc(row.color)}, ${esc(gradeNames[grade])}`}"><button data-action="plus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty >= limit ? 'disabled' : ''} aria-label="Agregar ${esc(gradeNames[grade])} de ${esc(row.color)}">+</button><small>${eucalyptus ? 'Tallos · cantidad libre' : `● ${stock} disponibles`}</small></div>` : '<div class="matrix-empty" aria-label="Sin disponibilidad">—</div>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><p class="matrix-help">Colores surtidos usa los mismos ramos de los demás colores, excepto rojos. Eucalipto se pide por tallos y no descuenta rosas.</p>`;
-  $('catalog').querySelector('.matrix-scroll-hint')?.remove();
+  $('catalog').innerHTML = `<div class="matrix-availability-key"><span>CANTIDAD DISPONIBLE</span></div><div class="order-matrix-scroll"><table class="order-matrix"><thead><tr class="matrix-desktop-header"><th scope="col">Color</th>${matrixGradeOrder.map(grade => `<th scope="col" data-grade="${grade}"><span>${esc(gradeNames[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr><tr class="matrix-mobile-group"><th scope="col" rowspan="2">Color</th><th scope="colgroup" colspan="2" data-family="nacional">NACIONAL</th><th scope="colgroup" colspan="2" data-family="bajas">BAJAS</th><th scope="col" rowspan="2" data-grade="EUCALIPTO">Eucalipto<small>${format(prices.EUCALIPTO)} / tallo</small></th></tr><tr class="matrix-mobile-grades">${matrixGradeOrder.slice(0, 4).map(grade => `<th scope="col" data-grade="${grade}"><span>${esc(({ NACIONAL: 'Bonchado', 'NACIONAL GRANEL': 'Granel', BAJAS: 'Bonchadas', 'BAJAS GRANEL': 'Granel' })[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr></thead><tbody>${available.map(row => `<tr><th scope="row"><span class="matrix-color"><span class="swatch" style="background:${row.color === 'COLORES SURTIDOS' ? rainbow : (swatches[row.color] || '#ddd')}"></span>${esc(row.color)}</span></th>${matrixGradeOrder.map(grade => { const eucalyptus = row.color === 'EUCALIPTO' && grade === 'EUCALIPTO', stock = row.grades[grade]?.bunches || 0, qty = cart.get(cartKey(row.color,grade)) || 0, limit = eucalyptus ? 10000 : stock; return `<td>${stock || eucalyptus || qty ? `<div class="matrix-cell ${eucalyptus ? 'matrix-cell--free' : ''} ${qty ? 'matrix-cell--selected' : ''}"><button data-action="minus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty ? '' : 'disabled'} aria-label="Quitar ${esc(gradeNames[grade])} de ${esc(row.color)}">−</button><input data-color="${esc(row.color)}" data-grade="${esc(grade)}" type="number" inputmode="numeric" min="0" max="${limit}" value="${qty}" aria-label="${eucalyptus ? 'Tallos de eucalipto' : `Ramos de ${esc(row.color)}, ${esc(gradeNames[grade])}`}"><button data-action="plus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty >= limit ? 'disabled' : ''} aria-label="Agregar ${esc(gradeNames[grade])} de ${esc(row.color)}">+</button><small>${eucalyptus ? 'Tallos · cantidad libre' : `● ${stock} unds`}</small></div>` : '<div class="matrix-empty" aria-label="Sin disponibilidad">—</div>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><p class="matrix-help">Colores surtidos usa los mismos ramos de los demás colores, excepto rojos. Eucalipto se pide por tallos y no descuenta rosas.</p>`;
+
   $('catalog').querySelector('.matrix-help')?.remove();
-  $('catalog').querySelectorAll('.order-matrix thead th').forEach((heading, index) => {
-    if (index) heading.dataset.grade = gradeOrder[index - 1];
-  });
   $('catalog').querySelectorAll('.matrix-cell').forEach(cell => {
     const input = cell.querySelector('input[data-color]');
     const trigger = document.createElement('button');
@@ -85,7 +83,7 @@ function renderCatalog() {
     trigger.dataset.color = input.dataset.color;
     trigger.dataset.grade = input.dataset.grade;
     trigger.setAttribute('aria-label', `Cambiar cantidad de ${input.getAttribute('aria-label')}`);
-    trigger.innerHTML = `<span class="mobile-quantity-value">${input.value}</span><small>${cell.querySelector('small').textContent}</small>`;
+    const stock = Number(input.max), selected = Number(input.value), free = input.dataset.grade === 'EUCALIPTO'; trigger.innerHTML = `<span class="mobile-stock-value">${free ? '∞' : stock}</span><small>${free ? 'Libre' : 'unds'}</small>${selected ? `<span class="mobile-picked">${selected} elegidos</span>` : ''}`;
     cell.append(trigger);
   });
   renderCart();
@@ -96,7 +94,7 @@ function openQuantityDialog(color, grade) {
   const stock = grade === 'EUCALIPTO' ? 10000 : (catalog.find(row => row.color === color)?.grades[grade]?.bunches || 0);
   quantityTarget = { color, grade, stock };
   $('quantity-title').textContent = `${color} · ${gradeNames[grade] || grade}`;
-  $('quantity-available').textContent = grade === 'EUCALIPTO' ? 'Ingresa los tallos que necesitas.' : `${stock} ramos disponibles`;
+  $('quantity-available').textContent = grade === 'EUCALIPTO' ? 'Ingresa los tallos que necesitas.' : `${stock} unds`;
   $('quantity-value').max = String(stock);
   $('quantity-value').value = String(cart.get(cartKey(color, grade)) || 0);
   $('quantity-dialog').showModal();
