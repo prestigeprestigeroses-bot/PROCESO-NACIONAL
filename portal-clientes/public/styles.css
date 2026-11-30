@@ -156,4 +156,5 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .review-price-notice strong{color:#513c13}
 .review-price-notice p{margin:5px 0}
 .review-price-notice ul{margin:6px 0 0;padding-left:18px}
+.review-price-notice li+li{margin-top:7px}
 .review-total--accumulated{margin-top:8px;background:#d9efdf;border-color:#88c59e}

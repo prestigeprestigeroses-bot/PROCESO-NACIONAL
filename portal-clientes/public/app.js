@@ -31,7 +31,7 @@ function updatePickupHours() {
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
 $('pickup-date').addEventListener('click', event => { try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); } });
-let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, adminCustomers = [], adminInventory = [], catalogEvents = null, ordering = false;
+let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', adminCustomers = [], adminInventory = [], catalogEvents = null, ordering = false;
 updatePickupHours();
 async function api(url, options = {}) { const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const body = await res.json(); if (!res.ok) { const error = new Error(body.error || 'No se pudo completar la solicitud.'); error.status = res.status; throw error; } return body; }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -42,10 +42,28 @@ function existingPickupOrder(date) {
   return myOrders.filter(order => order.status === 'APROBADO' && String(order.pickup_date || '').slice(0, 10) === date)
     .sort((a, b) => Number(a.id) - Number(b.id))[0] || null;
 }
+function previousUnitPrice(item) {
+  const saved = Number(item?.price_per_bunch);
+  if (Number.isFinite(saved) && saved > 0) return saved;
+  const quantity = Number(item?.bunches), subtotal = Number(item?.subtotal);
+  if (Number.isFinite(quantity) && quantity > 0 && Number.isFinite(subtotal) && subtotal > 0) return subtotal / quantity;
+  return null;
+}
 function priceForPickup(grade) {
   const prior = existingPickupOrder($('pickup-date').value)?.items?.find(item => item.grade === grade);
-  const lockedPrice = Number(prior?.price_per_bunch);
-  return prior && Number.isFinite(lockedPrice) && lockedPrice > 0 ? lockedPrice : Number(prices[grade] || 0);
+  return previousUnitPrice(prior) ?? Number(prices[grade] || 0);
+}
+function priceIssueForOrder(existing) {
+  if (!existing) return '';
+  for (const [key] of cart) {
+    const grade = key.split('|')[1];
+    const previous = existing.items?.find(item => item.grade === grade);
+    if (!previous) continue;
+    const saved = previousUnitPrice(previous);
+    if (saved === null) return `No se pudo comprobar el precio anterior de ${gradeNames[grade] || grade}. Comunícate con el administrador antes de actualizar el pedido.`;
+    if (saved !== Number(prices[grade]) && pricingPolicy !== 'locked_by_grade') return 'El precio anterior ya se ve en pantalla, pero el servidor aún no está actualizado para conservarlo. Espera a que se publique la actualización antes de agregar productos.';
+  }
+  return '';
 }
 function renderReviewSummary() {
   const existing = existingPickupOrder($('pickup-date').value);
@@ -57,13 +75,14 @@ function renderReviewSummary() {
   const priorPrices = new Map();
   for (const { grade } of additions) {
     const previous = existing?.items?.find(item => item.grade === grade);
-    if (previous && Number(previous.price_per_bunch) !== Number(prices[grade])) priorPrices.set(grade, Number(previous.price_per_bunch));
+    const saved = previousUnitPrice(previous);
+    if (saved !== null && saved !== Number(prices[grade])) priorPrices.set(grade, saved);
   }
   const products = additions.map(({ color, grade, quantity, price }) => {
     const background = color === 'COLORES SURTIDOS' ? rainbow : (colorTints[color] || '#f7eff2');
     return `<div class="review-product" style="--review-tint:${background}"><div class="review-product-name"><span class="review-swatch" style="background:${color === 'COLORES SURTIDOS' ? rainbow : (swatches[color] || '#ddd')}"></span><div><strong>${esc(color)}</strong><small>${esc(gradeNames[grade] || grade)}</small></div></div><div class="review-product-numbers"><span>${unit(grade, quantity)}</span><small>${format(price)} / ${priceUnit(grade)}</small><strong>${format(quantity * price)}</strong></div></div>`;
   }).join('');
-  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Este pedido conserva el precio anterior.</strong><p>Aunque la tabla muestra el precio actual, los productos que agregues de estas categorías se cobrarán así:</p><ul>${[...priorPrices].map(([grade, price]) => `<li>${esc(gradeNames[grade] || grade)}: <strong>${format(price)} / ${priceUnit(grade)}</strong></li>`).join('')}</ul></div>` : '';
+  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Tu pedido #${existing.id} conserva estos precios:</strong><ul>${[...priorPrices].map(([grade, price]) => `<li><strong>${esc(gradeNames[grade] || grade)}: ${format(price)} / ${priceUnit(grade)}</strong><br>Precio nuevo en la tabla: ${format(prices[grade])} / ${priceUnit(grade)}</li>`).join('')}</ul><p>Los productos que agregues de esas categorías se calculan con el precio de tu pedido.</p></div>` : '';
   const total = existing ? `<div class="review-total"><span>Productos que agregas</span><strong>${format(addedTotal)}</strong></div><div class="review-total review-total--accumulated"><span>Nuevo total del pedido</span><strong>${format(Number(existing.total) + addedTotal)}</strong></div>` : `<div class="review-total"><span>Total estimado</span><strong>${format(addedTotal)}</strong></div>`;
   $('review-items').innerHTML = `${notice}<div class="review-list">${products}</div>${total}`;
 }
@@ -88,7 +107,7 @@ function cartIssue() {
 }
 function syncOrderState(updateError = true) {
   const existing = existingPickupOrder($('pickup-date').value);
-  const issue = existing?.modifications_locked ? `El pedido #${existing.id} ya está en preparación. No puedes agregar más productos para este día.` : cartIssue();
+  const issue = existing?.modifications_locked ? `El pedido #${existing.id} ya está en preparación. No puedes agregar más productos para este día.` : priceIssueForOrder(existing) || cartIssue();
   $('submit-order').textContent = existing ? 'Agregar al pedido existente' : 'Realizar pedido';
   $('submit-order').disabled = ordering || !automaticWhatsApp || !cart.size || Boolean(issue);
   if (updateError && $('review-dialog').open) $('order-error').textContent = issue;
@@ -138,7 +157,7 @@ function setQuantity(color, grade, value) {
 function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => sum+n*priceForPickup(key.split('|')[1]),0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || !count); }
 async function loadCatalog() {
   const priorIssue = cartIssue();
-  const data = await api('/api/catalog'); catalog = data.colors; prices = data.prices; automaticWhatsApp = data.automaticWhatsApp; previewMode = Boolean(data.previewMode);
+  const data = await api('/api/catalog'); catalog = data.colors; prices = data.prices; automaticWhatsApp = data.automaticWhatsApp; previewMode = Boolean(data.previewMode); pricingPolicy = data.pricingPolicy || '';
   $('notification-hint').textContent = previewMode ? 'Vista previa: los pedidos son de muestra. No se usa la base de datos real ni se envían mensajes de WhatsApp.' : automaticWhatsApp ? 'Al realizar el pedido, quedará aprobado de inmediato. Te enviaremos la confirmación por WhatsApp y avisaremos al administrador.' : 'Los pedidos están temporalmente deshabilitados: falta configurar la confirmación automática de WhatsApp.';
   $('submit-order').textContent = 'Realizar pedido';
   const picker = $('color-select'), selected = picker.value; picker.replaceChildren(new Option('Selecciona un color', ''));
