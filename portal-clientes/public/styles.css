@@ -159,3 +159,9 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .review-price-notice ul{margin:6px 0 0;padding-left:18px}
 .review-price-notice li+li{margin-top:7px}
 .review-total--accumulated{margin-top:8px;background:#d9efdf;border-color:#88c59e}
+.export-stock-panel{margin-top:20px}
+.export-stock-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end}
+.export-stock-form label{margin:0}
+.export-stock-form select,.export-stock-form input{width:100%;min-height:44px;margin-top:7px}
+.export-stock-form button{min-height:44px}
+@media(max-width:700px){.export-stock-form{grid-template-columns:1fr}.export-stock-form button{width:100%}}

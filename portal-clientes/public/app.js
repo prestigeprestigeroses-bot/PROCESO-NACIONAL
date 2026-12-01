@@ -31,7 +31,7 @@ function updatePickupHours() {
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
 $('pickup-date').addEventListener('click', event => { try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); } });
-let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', adminCustomers = [], adminInventory = [], catalogEvents = null, ordering = false;
+let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', adminCustomers = [], adminInventory = [], adminExportStock = [], catalogEvents = null, ordering = false;
 updatePickupHours();
 async function api(url, options = {}) { const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const body = await res.json(); if (!res.ok) { const error = new Error(body.error || 'No se pudo completar la solicitud.'); error.status = res.status; throw error; } return body; }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -330,7 +330,19 @@ async function loadAdmin() {
   if (lastOrderId !== null && newestId > lastOrderId) { toast('Llegó un pedido nuevo.'); if (Notification.permission === 'granted') new Notification('Prestige Roses', { body: 'Llegó un pedido nuevo aprobado automáticamente.' }); }
   lastOrderId = newestId;
   renderCustomers(data.customers);
+  await loadExportStock().catch(error => { $('export-stock-message').textContent = `No se pudieron cargar las existencias: ${error.message}`; });
   await loadAdminInventory().catch(error => { $('inventory-summary').textContent = `No se pudo cargar el inventario: ${error.message}`; });
+}
+async function loadExportStock() {
+  const data = await api('/api/admin/export-stock');
+  adminExportStock = data.stocks;
+  const form = $('export-stock-form');
+  if (form.contains(document.activeElement)) return;
+  const picker = $('export-stock-color');
+  const previous = picker.value;
+  picker.replaceChildren(...adminExportStock.map(row => new Option(row.color, row.color)));
+  picker.value = adminExportStock.some(row => row.color === previous) ? previous : adminExportStock[0]?.color || '';
+  $('export-stock-available').value = adminExportStock.find(row => row.color === picker.value)?.available ?? '';
 }
 async function init() { const s = await api('/api/session'); role = s.role; catalogEvents?.close(); catalogEvents = null; if (role === 'customer') { show('customer'); $('greeting').textContent = `Hola, ${s.name} 👋`; await loadCatalog(); await loadMyOrders(); catalogEvents = new EventSource('/api/catalog/events'); catalogEvents.addEventListener('inventory', () => { if (!ordering) void loadCatalog().catch(() => {}); }); } else if (role === 'admin') { show('admin'); await loadAdmin(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } else show('login'); }
 $('login-form').addEventListener('submit', async e => { e.preventDefault(); $('login-error').textContent=''; try { await api('/api/login', { method:'POST',body:JSON.stringify({ role:$('admin-mode').checked?'admin':'customer',phone:$('phone').value,password:$('password').value }) }); $('password').value=''; await init(); } catch (err) { $('login-error').textContent=err.message; } });
@@ -389,6 +401,23 @@ $('submit-order').addEventListener('click', async () => {
 });
 $('close-order-success').addEventListener('click', () => $('order-success-dialog').close());
 $('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
+$('export-stock-color').addEventListener('change', event => { $('export-stock-available').value = adminExportStock.find(row => row.color === event.target.value)?.available ?? ''; });
+$('export-stock-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  const message = $('export-stock-message');
+  button.disabled = true;
+  try {
+    const color = form.elements.color.value;
+    const available = Number(form.elements.available.value);
+    await api('/api/admin/export-stock', { method: 'PUT', body: JSON.stringify({ color, available }) });
+    message.textContent = `${color}: ${available} ramos disponibles en Exportación 40 cm.`;
+    form.elements.available.blur();
+    await loadExportStock();
+  } catch (error) { message.textContent = error.message; }
+  finally { button.disabled = false; }
+});
 $('customer-form').addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/admin/customers',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}); e.target.reset(); $('customer-message').textContent='Cliente creado. Comparte sus datos de acceso por privado.'; await loadAdmin(); } catch(err) { $('customer-message').textContent=err.message; } });
 $('admin-customers').addEventListener('click', e => { const button = e.target.closest('[data-edit-customer]'); if (!button) return; const customer = adminCustomers.find(row => String(row.id) === button.dataset.editCustomer); if (!customer) return; const form = $('edit-customer-form'); form.elements.id.value = customer.id; form.elements.name.value = customer.name; form.elements.phone.value = customer.phone; form.elements.loginIdentifier.value = customer.login_identifier || ''; form.elements.password.value = ''; $('edit-customer-error').textContent = ''; $('edit-customer-dialog').showModal(); });
 $('admin-customers').addEventListener('click', async e => { const button = e.target.closest('[data-delete-customer]'); if (!button) return; const customer = adminCustomers.find(row => String(row.id) === button.dataset.deleteCustomer); if (!customer) return; const count = Number(customer.order_count || 0); if (!confirm(`¿Eliminar a ${customer.name} y sus ${count} pedido(s)? Esta acción no se puede deshacer.`)) return; button.disabled = true; try { await api(`/api/admin/customers/${customer.id}`, { method:'DELETE' }); await loadAdmin(); toast('Cliente y pedidos eliminados.'); } catch (error) { toast(error.message); button.disabled = false; } });

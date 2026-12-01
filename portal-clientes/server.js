@@ -94,9 +94,9 @@ async function prices(connection = pool, customerId = null) {
   const customer = await connection.query('SELECT name,login_identifier FROM portal_customers WHERE id=$1', [customerId]);
   return customerPrices(result, customer.rows[0]?.name, customer.rows[0]?.login_identifier);
 }
-function summarize(lots) {
+function summarize(lots, exportStocks = []) {
   const result = Object.fromEntries(colors.map(color => [color, { color, grades: Object.fromEntries(grades.map(grade => [grade, { bunches: 0, stems: 0 }])) }]));
-  for (const color of regularColors) result[color].grades[exportGrade].bunches = 10;
+  for (const row of exportStocks) if (result[row.color]) result[row.color].grades[exportGrade].bunches = Number(row.bunches);
   for (const lot of lots) {
     const color = colorOf.get(norm(lot.variety));
     if (!color || !result[color].grades[lot.gradeCm]) continue;
@@ -111,8 +111,20 @@ function summarize(lots) {
   }
   return Object.values(result);
 }
+async function exportStockRows(connection = pool) {
+  const { rows } = await connection.query(`
+    SELECT s.color,s.bunches,
+      COALESCE(SUM(r.bunches) FILTER (WHERE o.status IN ('PENDIENTE','APROBADO','DESPACHADO','DESPACHADO_MANUAL')),0)::int AS used
+    FROM portal_export_stock s
+    LEFT JOIN portal_inventory_reservations r ON r.color=s.color AND r.grade=$1
+    LEFT JOIN portal_orders o ON o.id=r.order_id
+    GROUP BY s.color,s.bunches
+  `, [exportGrade]);
+  return rows.map(row => ({ color: row.color, bunches: Number(row.bunches), used: Number(row.used), available: Math.max(0, Number(row.bunches) - Number(row.used)) }));
+}
 async function availability(connection = pool, excludeOrderId = null) {
   const lots = await listInventory(connection);
+  const exportStocks = await exportStockRows(connection);
   const { rows: reservations } = await connection.query(`
     SELECT r.color,r.grade,SUM(r.bunches)::int AS bunches
     FROM portal_inventory_reservations r JOIN portal_orders o ON o.id=r.order_id
@@ -120,7 +132,7 @@ async function availability(connection = pool, excludeOrderId = null) {
       AND ($1::bigint IS NULL OR o.id<>$1)
     GROUP BY r.color,r.grade
   `, [excludeOrderId, exportGrade]);
-  return applyReservations(summarize(lots), reservations, assortedColors);
+  return applyReservations(summarize(lots, exportStocks), reservations, assortedColors);
 }
 let whatsappBusy = false;
 let customerWhatsAppBusy = false;
@@ -212,6 +224,10 @@ async function init() {
       price_per_bunch NUMERIC(12,2) NOT NULL CHECK (price_per_bunch > 0),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (color,grade)
     );
+    CREATE TABLE IF NOT EXISTS portal_export_stock (
+      color VARCHAR(40) PRIMARY KEY, bunches INTEGER NOT NULL CHECK (bunches >= 0),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS portal_orders (
       id BIGSERIAL PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES portal_customers(id), status VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
       total NUMERIC(14,2) NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', pickup_date DATE, pickup_hour SMALLINT, rejection_reason TEXT NOT NULL DEFAULT '',
@@ -266,6 +282,7 @@ async function init() {
   for (const [grade, price] of [['NACIONAL', 10500], ['BAJAS', 12000], ['NACIONAL GRANEL', 7500], ['BAJAS GRANEL', 9500]]) {
     await pool.query('INSERT INTO portal_prices(grade,price_per_bunch) VALUES($1,$2) ON CONFLICT DO NOTHING', [grade, price]);
   }
+  for (const color of regularColors) await pool.query('INSERT INTO portal_export_stock(color,bunches) VALUES($1,10) ON CONFLICT DO NOTHING', [color]);
 }
 app.get('/api/session', async (req, res) => {
   try { const s = session(req); if (!s) return res.json({ role: null }); if (s.role === 'admin') return res.json({ role: 'admin' }); const { rows } = await pool.query('SELECT id,name FROM portal_customers WHERE id=$1 AND active=TRUE', [s.id]); res.json(rows[0] ? { role: 'customer', name: rows[0].name } : { role: null }); } catch (e) { fail(res, e, 500); }
@@ -397,6 +414,30 @@ app.get('/api/admin', auth('admin'), async (_req, res) => {
     ]);
     res.json({ orders: orders.rows, customers: customers.rows, prices: p, automaticWhatsApp: Boolean(whatsapp.customerConfig()), automaticApproval: Boolean(whatsapp.customerConfig()), whatsappConfigurationIssues: whatsapp.customerConfigurationIssues(), approvalConfigurationIssues: whatsapp.approvalConfigurationIssues() });
   } catch (e) { fail(res, e, 500); }
+});
+app.get('/api/admin/export-stock', auth('admin'), async (_req, res) => {
+  try { res.json({ stocks: await exportStockRows() }); }
+  catch (error) { fail(res, error, 500); }
+});
+app.put('/api/admin/export-stock', auth('admin'), async (req, res) => {
+  const color = norm(req.body.color);
+  const available = Number(req.body.available);
+  if (!regularColors.includes(color) || !Number.isSafeInteger(available) || available < 0 || available > 1000000) {
+    return res.status(400).json({ error: 'Selecciona un color y una cantidad válida de ramos disponibles.' });
+  }
+  const connection = await pool.connect();
+  try {
+    await connection.query('BEGIN');
+    await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const current = (await exportStockRows(connection)).find(row => row.color === color);
+    if (!current) throw new Error('No se encontró el color seleccionado.');
+    const bunches = current.used + available;
+    await connection.query('UPDATE portal_export_stock SET bunches=$1,updated_at=NOW() WHERE color=$2', [bunches, color]);
+    await connection.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ color, available, used: current.used, bunches });
+  } catch (error) { await connection.query('ROLLBACK'); fail(res, error, 500); }
+  finally { connection.release(); }
 });
 app.get('/api/admin/inventory', auth('admin'), async (_req, res) => {
   const client = await pool.connect();
