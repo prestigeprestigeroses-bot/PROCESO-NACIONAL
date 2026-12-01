@@ -1,4 +1,4 @@
-function buildInventoryOverview(root, reservations, grades, assortedColor) {
+function buildInventoryOverview(root, reservations, grades, assortedColor, reductions = []) {
   const cells = new Map();
   for (const row of root) {
     if (row.color === assortedColor || row.color === 'EUCALIPTO') continue;
@@ -16,8 +16,12 @@ function buildInventoryOverview(root, reservations, grades, assortedColor) {
     else cell.approved += bunches;
     cell.orders.push({ id: reservation.order_id, name: reservation.name, status: reservation.status, bunches });
   }
-  return [...cells.values()].filter(cell => cell.real || cell.pending || cell.approved || cell.dispatched).map(cell => ({
-    ...cell, available: Math.max(0, cell.real - cell.pending - cell.approved),
+  for (const reduction of reductions) {
+    const cell = cells.get(`${reduction.color}|${reduction.grade}`);
+    if (cell) cell.hidden = Number(reduction.bunches);
+  }
+  return [...cells.values()].filter(cell => cell.real || cell.pending || cell.approved || cell.dispatched || cell.hidden).map(cell => ({
+    ...cell, ...(cell.hidden ? { hidden: cell.hidden } : {}), available: Math.max(0, cell.real - cell.pending - cell.approved - (cell.hidden || 0)),
     shortage: Math.max(0, cell.pending + cell.approved - cell.real)
   }));
 }

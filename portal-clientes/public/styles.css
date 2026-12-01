@@ -165,3 +165,17 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .export-stock-form select,.export-stock-form input{width:100%;min-height:44px;margin-top:7px}
 .export-stock-form button{min-height:44px}
 @media(max-width:700px){.export-stock-form{grid-template-columns:1fr}.export-stock-form button{width:100%}}
+#edit-order-dialog{width:min(650px,calc(100vw - 24px))}
+.edit-order-items{display:grid;gap:10px;margin:16px 0}
+.edit-order-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border:1px solid #c9e0d0;border-radius:12px;background:#f4fbf6}
+.edit-order-row--removed{opacity:.58}
+.edit-order-product{min-width:0}
+.edit-order-product strong,.edit-order-product span{display:block}
+.edit-order-product strong{color:#185b38}
+.edit-order-product span{font-size:12px;color:#5f7164;margin-top:3px}
+.edit-order-controls{display:flex;align-items:center;gap:5px;flex:none}
+.edit-order-controls button{border:1px solid #a9d1b5;background:#fff;color:#185b38;border-radius:8px;min-width:34px;min-height:34px;font-size:19px;font-weight:700;cursor:pointer}
+.edit-order-controls input{width:60px;margin:0;padding:6px 2px;text-align:center;font-weight:700}
+.edit-order-controls .edit-order-remove{font-size:12px;color:#ab273e;border-color:#e6c3cc;padding:0 8px}
+#edit-order-form>.primary{width:100%;margin-top:10px}
+@media(max-width:560px){.edit-order-row{align-items:stretch;flex-direction:column}.edit-order-controls{justify-content:flex-end}.edit-order-controls input{width:64px}}

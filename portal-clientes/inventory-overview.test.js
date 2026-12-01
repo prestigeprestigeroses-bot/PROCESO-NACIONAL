@@ -2,6 +2,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildInventoryOverview } = require('./inventory-overview');
 
+test('el ajuste visible reduce disponible sin cambiar real, aprobados ni faltantes', () => {
+  const root = [{ color: 'ROJOS', grades: { NACIONAL: { bunches: 20 } } }];
+  const reservations = [{ order_id: 1, name: 'Cliente', status: 'APROBADO', color: 'ROJOS', grade: 'NACIONAL', bunches: 6 }];
+  const [cell] = buildInventoryOverview(root, reservations, ['NACIONAL'], 'COLORES SURTIDOS',
+    [{ color: 'ROJOS', grade: 'NACIONAL', bunches: 4 }]);
+  assert.equal(cell.real, 20);
+  assert.equal(cell.approved, 6);
+  assert.equal(cell.hidden, 4);
+  assert.equal(cell.available, 10);
+  assert.equal(cell.shortage, 0);
+});
+
 test('muestra inventario real, reservas por pedido y faltante sin duplicar colores surtidos', () => {
   const grades = ['NACIONAL', 'BAJAS', 'EUCALIPTO'];
   const root = [

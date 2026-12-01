@@ -9,6 +9,8 @@ const { Pool } = require('pg');
 const { listInventory } = require('./inventory');
 const { allocateReservations, applyReservations } = require('./reservations');
 const { customerPrices, planAdditions } = require('./order-amendment');
+const { planOrderEdit } = require('./order-edit');
+const { applyVisibleReduction, planVisibleReduction } = require('./visible-stock');
 const { buildInventoryOverview } = require('./inventory-overview');
 const { colorGroups, colorOf } = require('./colors');
 const { roseGrades, exportGrade } = require('./pricing');
@@ -132,7 +134,9 @@ async function availability(connection = pool, excludeOrderId = null) {
       AND ($1::bigint IS NULL OR o.id<>$1)
     GROUP BY r.color,r.grade
   `, [excludeOrderId, exportGrade]);
-  return applyReservations(summarize(lots, exportStocks), reservations, assortedColors);
+  const catalog = applyReservations(summarize(lots, exportStocks), reservations, assortedColors);
+  const { rows: reductions } = await connection.query('SELECT color,grade,bunches FROM portal_visible_reductions');
+  return applyVisibleReduction(catalog, reductions, assortedColors);
 }
 let whatsappBusy = false;
 let customerWhatsAppBusy = false;
@@ -228,6 +232,11 @@ async function init() {
       color VARCHAR(40) PRIMARY KEY, bunches INTEGER NOT NULL CHECK (bunches >= 0),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS portal_visible_reductions (
+      color VARCHAR(40) NOT NULL, grade VARCHAR(40) NOT NULL,
+      bunches INTEGER NOT NULL CHECK (bunches >= 0),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (color,grade)
+    );
     CREATE TABLE IF NOT EXISTS portal_orders (
       id BIGSERIAL PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES portal_customers(id), status VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
       total NUMERIC(14,2) NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', pickup_date DATE, pickup_hour SMALLINT, rejection_reason TEXT NOT NULL DEFAULT '',
@@ -317,7 +326,7 @@ app.get('/api/catalog/events', auth('customer'), (req, res) => {
   const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 25000);
   req.on('close', () => { clearInterval(heartbeat); catalogListeners.delete(res); });
 });
-app.get('/api/my-orders', auth('customer'), async (req, res) => { try { const { rows } = await pool.query(`SELECT o.*,COALESCE(json_agg(json_build_object('color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal,'price_per_bunch',i.price_per_bunch) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o LEFT JOIN portal_order_items i ON i.order_id=o.id WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.id DESC`, [req.session.id]); res.json(rows); } catch (e) { fail(res, e, 500); } });
+app.get('/api/my-orders', auth('customer'), async (req, res) => { try { const { rows } = await pool.query(`SELECT o.*,COALESCE(json_agg(json_build_object('id',i.id,'color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal,'price_per_bunch',i.price_per_bunch) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o LEFT JOIN portal_order_items i ON i.order_id=o.id WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.id DESC`, [req.session.id]); res.json(rows); } catch (e) { fail(res, e, 500); } });
 app.post('/api/my-orders/:id/cancel', auth('customer'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Pedido no válido.' });
@@ -337,6 +346,55 @@ app.post('/api/my-orders/:id/cancel', auth('customer'), async (req, res) => {
     broadcastCatalogChanged();
     res.json({ id, status: 'CANCELADO' });
   } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); } finally { client.release(); }
+});
+app.put('/api/my-orders/:id', auth('customer'), async (req, res) => {
+  const id = Number(req.params.id);
+  const expectedRevision = Number(req.body.revision);
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    return res.status(400).json({ error: 'Actualiza la página y vuelve a abrir el pedido.' });
+  }
+  if (!whatsapp.customerConfig()) return res.status(503).json({ error: 'La confirmación automática de WhatsApp no está configurada.' });
+  const client = await pool.connect();
+  let committed = false;
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const { rows } = await client.query('SELECT status,modifications_locked,revision,total FROM portal_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE', [id, req.session.id]);
+    const order = rows[0];
+    if (!order) return res.status(404).json({ error: 'Pedido no encontrado.' });
+    if (order.status !== 'APROBADO' || order.modifications_locked) {
+      return res.status(409).json({ error: 'Este pedido ya está en preparación o fue cerrado. No se puede modificar.' });
+    }
+    if (Number(order.revision) !== expectedRevision) {
+      return res.status(409).json({ error: 'El pedido cambió mientras lo editabas. Actualiza y revisa las cantidades.' });
+    }
+    const previous = (await client.query('SELECT id,color,grade,bunches,price_per_bunch FROM portal_order_items WHERE order_id=$1 ORDER BY id', [id])).rows;
+    const plan = planOrderEdit(previous, req.body.items);
+    const requested = plan.items.filter(item => item.bunches > 0).map(({ color, grade, bunches }) => ({ color, grade, bunches }));
+    const allocations = allocateReservations(await availability(client, id), requested, assortedColors);
+    for (const item of plan.items) {
+      if (!item.bunches) await client.query('DELETE FROM portal_order_items WHERE id=$1 AND order_id=$2', [item.id, id]);
+      else await client.query('UPDATE portal_order_items SET bunches=$1,subtotal=$2 WHERE id=$3 AND order_id=$4', [item.bunches, item.subtotal, item.id, id]);
+    }
+    await client.query('DELETE FROM portal_inventory_reservations WHERE order_id=$1', [id]);
+    for (const item of allocations) await client.query('INSERT INTO portal_inventory_reservations(order_id,color,grade,bunches) VALUES($1,$2,$3,$4)', [id, item.color, item.grade, item.bunches]);
+    const revision = expectedRevision + 1;
+    await client.query('UPDATE portal_orders SET total=$1,revision=$2,updated_at=NOW() WHERE id=$3', [plan.total, revision, id]);
+    await client.query('INSERT INTO portal_order_amendments(order_id,revision,added_items,added_total,added_notes) VALUES($1,$2,$3,$4,$5)',
+      [id, revision, JSON.stringify(plan.changes), plan.total - Number(order.total), 'Cantidades modificadas por el cliente']);
+    for (const table of ['portal_whatsapp_notifications', 'portal_customer_notifications']) {
+      await client.query(`INSERT INTO ${table}(order_id,order_revision) VALUES($1,$2) ON CONFLICT (order_id) DO UPDATE SET order_revision=$2,status='PENDIENTE',attempts=0,last_error='',message_id=NULL,updated_at=NOW()`, [id, revision]);
+    }
+    await client.query('COMMIT');
+    committed = true;
+    broadcastCatalogChanged();
+    void processWhatsAppQueue();
+    void processCustomerWhatsAppQueue();
+    res.json({ id, status: 'APROBADO', total: plan.total, revision });
+  } catch (error) {
+    if (error.code === 'INSUFFICIENT_INVENTORY') return fail(res, error, 409);
+    fail(res, error, 400);
+  } finally { if (!committed) await client.query('ROLLBACK').catch(() => {}); client.release(); }
 });
 app.post('/api/orders', auth('customer'), async (req, res) => {
   if (!whatsapp.customerConfig()) return res.status(503).json({ error: 'La confirmación automática de WhatsApp aún no está configurada. Comunícate con el administrador.' });
@@ -453,9 +511,41 @@ app.get('/api/admin/inventory', auth('admin'), async (_req, res) => {
       GROUP BY o.id,o.status,c.name,r.color,r.grade
       ORDER BY o.id DESC
     `);
+    const { rows: reductions } = await client.query('SELECT color,grade,bunches FROM portal_visible_reductions');
     await client.query('COMMIT');
-    const inventory = buildInventoryOverview(root, reservations, roseGrades, assortedColor);
-    res.json({ inventory, updatedAt: new Date().toISOString() });
+    const inventory = buildInventoryOverview(root, reservations, roseGrades, assortedColor, reductions);
+    res.json({ inventory, reductions, updatedAt: new Date().toISOString() });
+  } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); }
+  finally { client.release(); }
+});
+app.post('/api/admin/visible-stock/reduce', auth('admin'), async (req, res) => {
+  const percent = Number(req.body.percent);
+  if (!Number.isInteger(percent) || percent < 1 || percent > 100) return res.status(400).json({ error: 'Elige un porcentaje entero entre 1 y 100.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const plan = planVisibleReduction(await availability(client), percent, assortedColor);
+    if (!plan.target) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'No hay ramos libres para reducir.' }); }
+    for (const row of plan.reductions) await client.query(`
+      INSERT INTO portal_visible_reductions(color,grade,bunches) VALUES($1,$2,$3)
+      ON CONFLICT (color,grade) DO UPDATE SET bunches=portal_visible_reductions.bunches+EXCLUDED.bunches,updated_at=NOW()
+    `, [row.color, row.grade, row.bunches]);
+    await client.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ reduced: plan.target });
+  } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); }
+  finally { client.release(); }
+});
+app.delete('/api/admin/visible-stock/reductions', auth('admin'), async (_req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const result = await client.query('DELETE FROM portal_visible_reductions');
+    await client.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ restored: result.rowCount });
   } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); }
   finally { client.release(); }
 });

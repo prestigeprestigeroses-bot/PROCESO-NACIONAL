@@ -5,7 +5,7 @@ const gradeOrder = ['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL', '40'
 const matrixGradeOrder = ['NACIONAL', 'NACIONAL GRANEL', 'BAJAS', 'BAJAS GRANEL', '40'];
 const priceUnit = grade => grade === 'EUCALIPTO' ? 'tallo' : grade === 'NACIONAL GRANEL' || grade === 'BAJAS GRANEL' ? 'tabaco' : 'ramo';
 const unit = (grade, quantity) => grade === 'EUCALIPTO' ? `${quantity} ${quantity === 1 ? 'tallo' : 'tallos'}` : `${quantity} ${quantity === 1 ? 'ramo' : 'ramos'}`;
-let myOrders = [];
+let myOrders = [], editingOrder = null;
 const swatches = { ROJOS:'#bb2137',BLANCOS:'#ece9e2','ROSADOS CLAROS':'#f5b4ca','ROSADOS MEDIOS':'#e77aa4','ROSADOS FUERTES':'#ca4178',AMARILLOS:'#efc84d',MORADOS:'#80619b',NARANJAS:'#e88745',PEACH:'#f3a98e',ARENA:'#c4ac88',EUCALIPTO:'#3d8a60','COLORES SURTIDOS':'linear-gradient(135deg,#d74453,#f2cf55,#83bb9c,#9d7ac3)' };
 const colorTints = { ROJOS:'#ffe5e8',BLANCOS:'#f0efeb','ROSADOS CLAROS':'#ffe8f0','ROSADOS MEDIOS':'#ffd9e8','ROSADOS FUERTES':'#ffd2e4',AMARILLOS:'#fff0b5',MORADOS:'#eee1fa',NARANJAS:'#ffe2cb',PEACH:'#ffe8d9',ARENA:'#eee2d1',EUCALIPTO:'#e1f3e6','COLORES SURTIDOS':'#e8ebfa' };
 const rainbow = 'linear-gradient(135deg,#e74f59,#f3b64c,#e9db56,#74c993,#70b4e4,#a68bd1)';
@@ -241,8 +241,37 @@ function orderHtml(order, admin) {
   const price = `<p class="order-price"><strong>Valor total: ${format(order.total)}</strong>${order.notes ? ` · ${esc(order.notes)}` : ''}</p>`;
   const whatsapp = admin && order.whatsapp_status ? `<p class="notice-status">Aviso WhatsApp: ${order.whatsapp_status === 'SOLICITADO' ? 'aceptado por Meta' : order.whatsapp_status === 'ERROR' ? 'falló; se reintentará' : order.whatsapp_status === 'CANCELADO' ? 'cancelado' : automaticWhatsApp ? 'en proceso' : 'pendiente de configurar'}${order.whatsapp_status === 'ERROR' && order.whatsapp_error ? `<br><strong>${esc(order.whatsapp_error)}</strong>` : ''}</p>` : '';
   const rejection = order.rejection_reason ? `<p>Motivo: ${esc(order.rejection_reason)}</p>` : '';
-  const actions = admin ? `<div class="order-actions">${order.status === 'PENDIENTE' ? `<button class="primary" data-decision="APROBADO" data-id="${order.id}">Aprobar pedido</button><button class="danger" data-decision="RECHAZADO" data-id="${order.id}">Rechazar</button>` : ''}${active ? `<button class="secondary" data-cancel-order="${order.id}">Cancelar pedido</button>` : ''}<button class="danger" data-delete-order="${order.id}">Eliminar pedido</button></div>` : active && !order.modifications_locked ? `<div class="order-actions"><button class="danger" data-customer-cancel-order="${order.id}">Cancelar pedido</button></div>` : '';
+  const actions = admin ? `<div class="order-actions">${order.status === 'PENDIENTE' ? `<button class="primary" data-decision="APROBADO" data-id="${order.id}">Aprobar pedido</button><button class="danger" data-decision="RECHAZADO" data-id="${order.id}">Rechazar</button>` : ''}${active ? `<button class="secondary" data-cancel-order="${order.id}">Cancelar pedido</button>` : ''}<button class="danger" data-delete-order="${order.id}">Eliminar pedido</button></div>` : active && !order.modifications_locked ? `<div class="order-actions">${order.status === 'APROBADO' ? `<button class="primary" type="button" data-edit-order="${order.id}">Modificar pedido</button>` : ''}<button class="danger" data-customer-cancel-order="${order.id}">Cancelar pedido</button></div>` : '';
   return `${opening}${header}<div class="order-card-content">${products}${pickup}${price}${whatsapp}${rejection}${actions}</div>${shipped ? '</details>' : '</article>'}`;
+}
+function updateEditOrderSummary() {
+  if (!editingOrder) return;
+  let total = 0, count = 0, changed = false, valid = true;
+  for (const item of editingOrder.items) {
+    const input = $('edit-order-items').querySelector(`[data-edit-id="${item.id}"]`);
+    const quantity = Number(input.value);
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 10000) { valid = false; continue; }
+    if (quantity !== Number(item.bunches)) changed = true;
+    count += quantity;
+    total += quantity * previousUnitPrice(item);
+    input.closest('.edit-order-row').classList.toggle('edit-order-row--removed', quantity === 0);
+  }
+  $('edit-order-total').textContent = format(total);
+  $('edit-order-count').textContent = `${count} ${count === 1 ? 'unidad' : 'unidades'}`;
+  $('save-order-edit').disabled = !valid || !changed || !count;
+  $('edit-order-error').textContent = !valid ? 'Ingresa cantidades enteras entre 0 y 10.000.' : changed && !count ? 'Para quitar todos los productos, usa Cancelar pedido.' : '';
+}
+function openEditOrder(id) {
+  const order = myOrders.find(row => String(row.id) === String(id));
+  if (!order || order.status !== 'APROBADO' || order.modifications_locked) return toast('Este pedido ya no se puede modificar.');
+  if (order.items.some(item => !Number.isSafeInteger(Number(item.id)) || !(previousUnitPrice(item) > 0))) return toast('Actualiza la página para cargar los productos y precios del pedido.');
+  editingOrder = order;
+  $('edit-order-title').textContent = `Modificar pedido #${order.id}`;
+  $('edit-order-pickup').textContent = `Recogida: ${String(order.pickup_date).slice(0,10)} · ${String(order.pickup_hour).padStart(2,'0')}:00`;
+  $('edit-order-items').innerHTML = order.items.map(item => `<div class="edit-order-row"><div class="edit-order-product"><strong>${esc(item.color)}</strong><span>${esc(gradeNames[item.grade] || item.grade)} · ${format(previousUnitPrice(item))} / ${priceUnit(item.grade)}</span></div><div class="edit-order-controls"><button type="button" data-edit-step="-1" aria-label="Quitar una unidad de ${esc(item.color)}">−</button><input data-edit-id="${Number(item.id)}" type="number" inputmode="numeric" min="0" max="10000" step="1" value="${Number(item.bunches)}" aria-label="Cantidad de ${esc(item.color)} · ${esc(gradeNames[item.grade] || item.grade)}"><button type="button" data-edit-step="1" aria-label="Agregar una unidad de ${esc(item.color)}">+</button><button type="button" class="edit-order-remove" data-edit-remove="true">Quitar</button></div></div>`).join('');
+  $('edit-order-error').textContent = '';
+  updateEditOrderSummary();
+  $('edit-order-dialog').showModal();
 }
 function renderCustomers(customers) {
   adminCustomers = customers;
@@ -253,22 +282,25 @@ function renderAdminInventory() {
   const container = $('admin-inventory');
   const openCells = new Set([...container.querySelectorAll('details[open]')].map(details => details.dataset.cell));
   const grade = $('inventory-grade').value;
-  const cells = adminInventory.filter(cell => (!grade || cell.grade === grade) && (cell.real || cell.pending || cell.approved));
+  const cells = adminInventory.filter(cell => (!grade || cell.grade === grade) && (cell.real || cell.pending || cell.approved || cell.hidden));
   const totals = cells.reduce((sum, cell) => {
-    for (const key of ['real', 'pending', 'approved', 'available', 'shortage']) sum[key] += Number(cell[key] ?? 0);
+    for (const key of ['real', 'pending', 'approved', 'hidden', 'available', 'shortage']) sum[key] += Number(cell[key] ?? 0);
     return sum;
-  }, { real: 0, pending: 0, approved: 0, available: 0, shortage: 0 });
-  $('inventory-summary').innerHTML = `<strong>Inventario real: ${totals.real}</strong><span>Pendientes: ${totals.pending}</span><span>Aprobados: ${totals.approved}</span><strong>Disponible: ${totals.available}</strong>${totals.shortage ? `<strong class="inventory-shortage">Faltan ${totals.shortage} ramos para cubrir pedidos pendientes y aprobados</strong>` : ''}`;
+  }, { real: 0, pending: 0, approved: 0, hidden: 0, available: 0, shortage: 0 });
+  $('inventory-summary').innerHTML = `<strong>Inventario real: ${totals.real}</strong><span>Pendientes: ${totals.pending}</span><span>Aprobados: ${totals.approved}</span><span>Ocultos en ventas: ${totals.hidden}</span><strong>Disponible: ${totals.available}</strong>${totals.shortage ? `<strong class="inventory-shortage">Faltan ${totals.shortage} ramos para cubrir pedidos pendientes y aprobados</strong>` : ''}`;
   cells.sort((a, b) => gradeOrder.indexOf(a.grade) - gradeOrder.indexOf(b.grade) || Object.keys(swatches).indexOf(a.color) - Object.keys(swatches).indexOf(b.color));
   container.innerHTML = cells.map(cell => {
     const cellKey = `${cell.color}|${cell.grade}`;
     const activeOrders = cell.orders.filter(order => ['PENDIENTE', 'APROBADO'].includes(order.status));
-    return `<article class="inventory-card ${cell.shortage ? 'inventory-card--shortage' : ''}" style="--inventory-color:${swatches[cell.color] || '#5f8c70'}"><h3>${esc(cell.color)}<small>${esc(gradeNames[cell.grade] || cell.grade)}</small></h3><div class="inventory-figures"><span>Real<strong>${cell.real}</strong></span><span>Pendientes<strong>${cell.pending}</strong></span><span>Aprobados<strong>${cell.approved}</strong></span><span>Disponible<strong>${cell.available}</strong></span></div>${cell.shortage ? `<p class="inventory-shortage">Faltan ${cell.shortage} ramos para cubrir pedidos pendientes y aprobados.</p>` : ''}${activeOrders.length ? `<details data-cell="${esc(cellKey)}" ${openCells.has(cellKey) ? 'open' : ''}><summary>Ver ${activeOrders.length} pedido${activeOrders.length === 1 ? '' : 's'}</summary><ul>${activeOrders.map(order => `<li><strong>#${esc(order.id)}</strong> · ${esc(order.name)} · ${order.bunches} ramos · ${esc(order.status.toLowerCase())}</li>`).join('')}</ul></details>` : '<p class="inventory-no-orders">Sin pedidos pendientes o aprobados</p>'}</article>`;
+    return `<article class="inventory-card ${cell.shortage ? 'inventory-card--shortage' : ''}" style="--inventory-color:${swatches[cell.color] || '#5f8c70'}"><h3>${esc(cell.color)}<small>${esc(gradeNames[cell.grade] || cell.grade)}</small></h3><div class="inventory-figures"><span>Real<strong>${cell.real}</strong></span><span>Pendientes<strong>${cell.pending}</strong></span><span>Aprobados<strong>${cell.approved}</strong></span><span>Ocultos<strong>${cell.hidden || 0}</strong></span><span>Disponible<strong>${cell.available}</strong></span></div>${cell.shortage ? `<p class="inventory-shortage">Faltan ${cell.shortage} ramos para cubrir pedidos pendientes y aprobados.</p>` : ''}${activeOrders.length ? `<details data-cell="${esc(cellKey)}" ${openCells.has(cellKey) ? 'open' : ''}><summary>Ver ${activeOrders.length} pedido${activeOrders.length === 1 ? '' : 's'}</summary><ul>${activeOrders.map(order => `<li><strong>#${esc(order.id)}</strong> · ${esc(order.name)} · ${order.bunches} ramos · ${esc(order.status.toLowerCase())}</li>`).join('')}</ul></details>` : ''}</article>`;
   }).join('') || '<p>No hay ramos ni reservas para este grado.</p>';
 }
 async function loadAdminInventory() {
   const data = await api('/api/admin/inventory');
   adminInventory = data.inventory;
+  const hidden = data.reductions.reduce((sum, row) => sum + Number(row.bunches), 0);
+  $('visible-stock-state').textContent = hidden ? `${hidden} ramos ocultos en ventas por este ajuste.` : 'Sin ajustes de disponibilidad.';
+  $('restore-visible-stock').disabled = hidden === 0;
   renderAdminInventory();
 }
 function renderAdminOrders(orders) {
@@ -427,11 +459,63 @@ $('admin-orders').addEventListener('click', async e => { const b=e.target.closes
 $('admin-orders').addEventListener('click', async e => { const button = e.target.closest('[data-delete-order]'); if (!button) return; if (!confirm(`¿Eliminar el pedido #${button.dataset.deleteOrder}? Esta acción no se puede deshacer.`)) return; button.disabled = true; try { await api(`/api/admin/orders/${button.dataset.deleteOrder}`, { method:'DELETE' }); await loadAdmin(); toast('Pedido eliminado.'); } catch (error) { toast(error.message); button.disabled = false; } });
 $('admin-orders').addEventListener('click', async e => { const button = e.target.closest('[data-cancel-order]'); if (!button) return; if (!confirm(`¿Cancelar el pedido #${button.dataset.cancelOrder} y devolver sus ramos al portal?`)) return; button.disabled = true; try { await api(`/api/admin/orders/${button.dataset.cancelOrder}/cancel`, { method:'POST' }); await loadAdmin(); toast('Pedido cancelado. Los ramos volvieron a estar disponibles.'); } catch (error) { toast(error.message); button.disabled = false; } });
 $('my-orders').addEventListener('click', async e => { const button = e.target.closest('[data-customer-cancel-order]'); if (!button) return; const id = button.dataset.customerCancelOrder; if (!confirm(`¿Cancelar el pedido #${id}? Los productos volverán al inventario del portal. Esta acción no se puede deshacer.`)) return; button.disabled = true; try { await api(`/api/my-orders/${id}/cancel`, { method:'POST' }); await loadMyOrders(); await loadCatalog(); toast('Pedido cancelado. Los productos volvieron al inventario del portal.'); } catch (error) { toast(error.message); button.disabled = false; } });
+$('my-orders').addEventListener('click', event => { const button = event.target.closest('[data-edit-order]'); if (button) openEditOrder(button.dataset.editOrder); });
+$('close-order-edit').addEventListener('click', () => { $('edit-order-dialog').close(); editingOrder = null; });
+$('edit-order-dialog').addEventListener('close', () => { editingOrder = null; });
+$('edit-order-items').addEventListener('input', event => { if (event.target.matches('input[data-edit-id]')) updateEditOrderSummary(); });
+$('edit-order-items').addEventListener('click', event => {
+  const button = event.target.closest('[data-edit-step],[data-edit-remove]');
+  if (!button) return;
+  const input = button.closest('.edit-order-row').querySelector('input[data-edit-id]');
+  input.value = button.dataset.editRemove ? '0' : String(Math.max(0, Math.min(10000, (Number(input.value) || 0) + Number(button.dataset.editStep))));
+  updateEditOrderSummary();
+});
+$('edit-order-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!editingOrder) return;
+  const order = editingOrder;
+  const button = $('save-order-edit');
+  button.disabled = true;
+  $('edit-order-error').textContent = '';
+  try {
+    const items = order.items.map(item => ({ id: Number(item.id), bunches: Number($('edit-order-items').querySelector(`[data-edit-id="${item.id}"]`).value) }));
+    await api(`/api/my-orders/${order.id}`, { method: 'PUT', body: JSON.stringify({ revision: Number(order.revision), items }) });
+    $('edit-order-dialog').close();
+    editingOrder = null;
+    await Promise.all([loadMyOrders(), loadCatalog()]);
+    toast('Pedido modificado. Las cantidades, la reserva y el total quedaron actualizados.');
+  } catch (error) {
+    if (error.status === 409) await loadCatalog().catch(() => {});
+    updateEditOrderSummary();
+    $('edit-order-error').textContent = error.message;
+  }
+});
 $('admin-orders').addEventListener('click', async e => { const button = e.target.closest('[data-toggle-modifications]'); if (!button) return; button.disabled = true; try { const locked = button.dataset.locked !== 'true'; await api(`/api/admin/orders/${button.dataset.toggleModifications}/modifications`, { method:'POST', body:JSON.stringify({ locked }) }); await loadAdmin(); toast(locked ? 'Pedido en preparación: no admite más productos.' : 'El cliente puede volver a agregar productos a este pedido.'); } catch (error) { toast(error.message); button.disabled = false; } });
 $('admin-orders').addEventListener('click', async e => { const button = e.target.closest('[data-dispatch-order]'); if (!button) return; if (!confirm(`¿Marcar el pedido #${button.dataset.dispatchOrder} como despachado? Confirma que la flor ya salió y el inventario real ya refleja esa salida.`)) return; button.disabled = true; try { await api(`/api/admin/orders/${button.dataset.dispatchOrder}/dispatch`, { method:'POST' }); await loadAdmin(); toast('Pedido despachado. Sus ramos ya no se descuentan por segunda vez.'); } catch (error) { toast(error.message); button.disabled = false; } });
 $('admin-orders').addEventListener('click', async e => { const button = e.target.closest('[data-undo-dispatch]'); if (!button) return; if (!confirm(`¿Revertir el despacho manual del pedido #${button.dataset.undoDispatch}? El pedido volverá a aprobado y sus ramos volverán a reservarse en el portal.`)) return; button.disabled = true; try { await api(`/api/admin/orders/${button.dataset.undoDispatch}/undo-dispatch`, { method:'POST' }); await loadAdmin(); toast('Despacho revertido. El pedido volvió a reservar sus ramos.'); } catch (error) { toast(error.message); button.disabled = false; } });
 $('admin-refresh').addEventListener('click', () => loadAdmin().catch(e => toast(e.message)));
 $('inventory-refresh').addEventListener('click', () => loadAdminInventory().then(() => toast('Inventario actualizado.')).catch(error => toast(error.message)));
 $('inventory-grade').addEventListener('change', renderAdminInventory);
+$('visible-stock-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.target.querySelector('button[type="submit"]');
+  const percent = Number(new FormData(event.target).get('percent'));
+  button.disabled = true;
+  try {
+    const result = await api('/api/admin/visible-stock/reduce', { method: 'POST', body: JSON.stringify({ percent }) });
+    $('visible-stock-message').textContent = `Se redujeron ${result.reduced} ramos de la disponibilidad visible.`;
+    await loadAdminInventory();
+  } catch (error) { $('visible-stock-message').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('restore-visible-stock').addEventListener('click', async event => {
+  if (!confirm('¿Restaurar todos los ramos ocultos por este ajuste? Las reservas de pedidos seguirán iguales.')) return;
+  event.target.disabled = true;
+  try {
+    await api('/api/admin/visible-stock/reductions', { method: 'DELETE' });
+    $('visible-stock-message').textContent = 'Disponibilidad visible restaurada. Las reservas no cambiaron.';
+    await loadAdminInventory();
+  } catch (error) { $('visible-stock-message').textContent = error.message; event.target.disabled = false; }
+});
 setInterval(() => { if(role==='customer' && !ordering) Promise.all([loadCatalog(),loadMyOrders()]).catch(()=>{}); if(role==='admin') loadAdmin().catch(()=>{}); },10000);
 init().catch(e => { $('login-error').textContent=e.message; show('login'); });
