@@ -186,15 +186,16 @@ async function loadMyOrders() {
   myOrders = await api('/api/my-orders');
   const container = $('my-orders');
   const historyOpen = container.querySelector('.order-history')?.open || false;
-  const openShipped = new Set([...container.querySelectorAll('details.order-card--shipped[open]')].map(card => card.id));
-  const shippedOrders = myOrders.filter(order => ['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status));
-  const currentOrders = myOrders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status));
+  const openFinished = new Set([...container.querySelectorAll('details.order-card--finished[open]')].map(card => card.id));
+  const finishedStatuses = ['DESPACHADO', 'DESPACHADO_MANUAL', 'CANCELADO', 'RECHAZADO'];
+  const finishedOrders = myOrders.filter(order => finishedStatuses.includes(order.status));
+  const currentOrders = myOrders.filter(order => !finishedStatuses.includes(order.status));
   container.innerHTML = (currentOrders.map(order => orderHtml(order,false)).join('') || '<p>No tienes pedidos activos.</p>')
-    + (shippedOrders.length ? `<details class="order-history" ${historyOpen ? 'open' : ''}><summary><span>Historial de pedidos despachados</span><small>${shippedOrders.length} pedido${shippedOrders.length === 1 ? '' : 's'}</small></summary><div class="orders">${shippedOrders.map(order => orderHtml(order,false)).join('')}</div></details>` : '');
+    + (finishedOrders.length ? `<details class="order-history" ${historyOpen ? 'open' : ''}><summary><span>Historial de pedidos finalizados</span><small>${finishedOrders.length} pedido${finishedOrders.length === 1 ? '' : 's'}</small></summary><div class="orders">${finishedOrders.map(order => orderHtml(order,false)).join('')}</div></details>` : '');
   for (const order of myOrders) {
     const card = container.querySelector(`#order-${order.id}`);
     if (!card) continue;
-    if (openShipped.has(card.id)) card.open = true;
+    if (openFinished.has(card.id)) card.open = true;
     if (Number(order.revision) > 1) card.insertAdjacentHTML('beforeend', `<p class="pickup-summary">Actualizado ${Number(order.revision) - 1} ${Number(order.revision) === 2 ? 'vez' : 'veces'} · ${new Date(order.updated_at).toLocaleString('es-CO')}</p>`);
     if (order.modifications_locked && order.status === 'APROBADO') card.insertAdjacentHTML('beforeend', '<p class="pickup-summary">En preparación: ya no se pueden agregar productos.</p>');
   }
@@ -227,14 +228,15 @@ function orderProductsHtml(items) {
 }
 function orderHtml(order, admin) {
   const shipped = ['DESPACHADO_MANUAL','DESPACHADO'].includes(order.status);
+  const finished = shipped || (!admin && ['CANCELADO', 'RECHAZADO'].includes(order.status));
   const status = shipped ? 'shipped' : order.status === 'APROBADO' ? 'approved' : ['RECHAZADO','CANCELADO'].includes(order.status) ? 'rejected' : '';
   const statusLabel = order.status === 'DESPACHADO_MANUAL' ? 'DESPACHADO' : order.status;
   const active = ['PENDIENTE','APROBADO'].includes(order.status);
-  const opening = shipped ? `<details class="order-card order-card--shipped" id="order-${order.id}">` : `<article class="order-card ${status === 'approved' ? 'order-card--approved' : ''}" id="order-${order.id}">`;
+  const opening = finished ? `<details class="order-card order-card--finished ${shipped ? 'order-card--shipped' : 'order-card--closed'}" id="order-${order.id}">` : `<article class="order-card ${status === 'approved' ? 'order-card--approved' : ''}" id="order-${order.id}">`;
   const title = `Pedido #${order.id}${admin ? ` · ${esc(order.name)}` : ''}`;
   const subtitle = `${new Date(order.created_at).toLocaleString('es-CO')}${admin ? ` · ${esc(order.phone)}` : ''}`;
-  const header = shipped
-    ? `<summary class="order-top"><span class="order-title-block"><strong class="order-title">${title}</strong><small>${subtitle}</small></span><span class="pill shipped">${esc(statusLabel)}</span></summary>`
+  const header = finished
+    ? `<summary class="order-top"><span class="order-title-block"><strong class="order-title">${title}</strong><small>${subtitle}</small></span><span class="pill ${status}">${esc(statusLabel)}</span></summary>`
     : `<div class="order-top"><div><h3>${title}</h3><p>${subtitle}</p></div><span class="pill ${status}">${esc(statusLabel)}</span></div>`;
   const products = orderProductsHtml(order.items);
   const pickup = order.pickup_date ? `<p class="pickup-summary">Recogida: ${esc(String(order.pickup_date).slice(0,10))} · ${String(order.pickup_hour).padStart(2,'0')}:00</p>` : '';
@@ -242,7 +244,7 @@ function orderHtml(order, admin) {
   const whatsapp = admin && order.whatsapp_status ? `<p class="notice-status">Aviso WhatsApp: ${order.whatsapp_status === 'SOLICITADO' ? 'aceptado por Meta' : order.whatsapp_status === 'ERROR' ? 'falló; se reintentará' : order.whatsapp_status === 'CANCELADO' ? 'cancelado' : automaticWhatsApp ? 'en proceso' : 'pendiente de configurar'}${order.whatsapp_status === 'ERROR' && order.whatsapp_error ? `<br><strong>${esc(order.whatsapp_error)}</strong>` : ''}</p>` : '';
   const rejection = order.rejection_reason ? `<p>Motivo: ${esc(order.rejection_reason)}</p>` : '';
   const actions = admin ? `<div class="order-actions">${order.status === 'PENDIENTE' ? `<button class="primary" data-decision="APROBADO" data-id="${order.id}">Aprobar pedido</button><button class="danger" data-decision="RECHAZADO" data-id="${order.id}">Rechazar</button>` : ''}${active ? `<button class="secondary" data-cancel-order="${order.id}">Cancelar pedido</button>` : ''}<button class="danger" data-delete-order="${order.id}">Eliminar pedido</button></div>` : active && !order.modifications_locked ? `<div class="order-actions">${order.status === 'APROBADO' ? `<button class="primary" type="button" data-edit-order="${order.id}">Modificar pedido</button>` : ''}<button class="danger" data-customer-cancel-order="${order.id}">Cancelar pedido</button></div>` : '';
-  return `${opening}${header}<div class="order-card-content">${products}${pickup}${price}${whatsapp}${rejection}${actions}</div>${shipped ? '</details>' : '</article>'}`;
+  return `${opening}${header}<div class="order-card-content">${products}${pickup}${price}${whatsapp}${rejection}${actions}</div>${finished ? '</details>' : '</article>'}`;
 }
 function updateEditOrderSummary() {
   if (!editingOrder) return;

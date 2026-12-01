@@ -39,6 +39,12 @@
 .order-title-block .order-title { display: block; color: #851f2b; font-size: 17px; overflow-wrap: anywhere; }
 .order-title-block small { display: block; margin-top: 5px; color: #6b4146; font-size: 13px; font-weight: 400; }
 .order-card--shipped .order-card-content { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e1a2a6; }
+.order-card--closed { background: #f7f0f1; border: 1px solid #d9bcc3; border-left: 7px solid #9b6977; }
+.order-card--closed > summary { list-style: none; cursor: pointer; align-items: center; }
+.order-card--closed > summary::-webkit-details-marker { display: none; }
+.order-card--closed > summary::before { content: '▸'; color: #815460; font-size: 20px; flex: none; }
+.order-card--closed[open] > summary::before { content: '▾'; }
+.order-card--closed .order-card-content { margin-top: 12px; padding-top: 12px; border-top: 1px solid #d9bcc3; }
 .pill.shipped { background: #c13240; color: #fff; }
 .highlighted-order { border-color: #8c173d; box-shadow: 0 0 0 3px #8c173d33; }
 .notice-state { background: #fff6dc; color: #725306; border: 1px solid #ecd49b; border-radius: 10px; padding: 12px 15px; font-size: 13px; margin: 16px 0 0; }
