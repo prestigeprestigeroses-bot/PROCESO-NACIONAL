@@ -81,7 +81,8 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .order-matrix thead th[data-grade="BAJAS"]{background:#3a527d}
 .order-matrix thead th[data-grade="NACIONAL GRANEL"]{background:#285f9a}
 .order-matrix thead th[data-grade="BAJAS GRANEL"]{background:#7650a0}
-.order-matrix thead th[data-grade="EUCALIPTO"]{background:#147c82}
+.order-matrix thead th[data-grade="40"]{background:#147c82}
+.price-fields h3,.price-fields p{grid-column:1/-1;margin:8px 0 0}
 #quantity-dialog{width:min(420px,calc(100vw - 28px))}
 #quantity-dialog h2{font-size:19px}
 #quantity-dialog p{margin:4px 0 18px;color:#315942}
@@ -123,12 +124,12 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
   .order-matrix thead .matrix-mobile-group,.order-matrix thead .matrix-mobile-grades{display:table-row}
   .order-matrix thead .matrix-mobile-group th[data-family="nacional"],.order-matrix thead .matrix-mobile-grades th[data-grade="NACIONAL"],.order-matrix thead .matrix-mobile-grades th[data-grade="NACIONAL GRANEL"]{background:#267448;color:#fff}
   .order-matrix thead .matrix-mobile-group th[data-family="bajas"],.order-matrix thead .matrix-mobile-grades th[data-grade="BAJAS"],.order-matrix thead .matrix-mobile-grades th[data-grade="BAJAS GRANEL"]{background:#3a527d;color:#fff}
-  .order-matrix thead .matrix-mobile-group th[data-grade="EUCALIPTO"]{background:#a8dfc2;color:#173d2b}
+  .order-matrix thead .matrix-mobile-group th[data-grade="40"]{background:#a8dfc2;color:#173d2b}
   .order-matrix thead .matrix-mobile-group th[data-family]{width:33.2%;font-size:clamp(10px,3vw,14px);font-weight:900;letter-spacing:.12em}
   .order-matrix thead .matrix-mobile-grades th:first-child{width:16.6%;min-width:0;text-align:center;color:#fff;box-shadow:none;position:static}
   .order-matrix thead .matrix-mobile-grades th span{font-size:clamp(8px,2.3vw,11px);line-height:1.05;overflow-wrap:anywhere}
   .order-matrix thead .matrix-mobile-grades th small{font-size:clamp(6px,1.7vw,8px);font-weight:700}
-  .order-matrix thead .matrix-mobile-group th[data-grade="EUCALIPTO"] small{font-size:clamp(6px,1.7vw,8px)}
+  .order-matrix thead .matrix-mobile-group th[data-grade="40"] small{font-size:clamp(6px,1.7vw,8px)}
   .matrix-availability-key{display:flex;align-items:center;justify-content:center;gap:8px;margin:1px 0 7px;color:#735d17;font-size:10px;font-weight:900;letter-spacing:.1em}
   .matrix-availability-key::before,.matrix-availability-key::after{content:'';width:14px;height:1px;background:#c7ae61}
   .matrix-availability-key span{padding:3px 7px;border-radius:4px;background:#fff2b8}

@@ -1,5 +1,5 @@
 const varieties = ['FREEDOM', 'PINK FLOYD', 'MONDIAL', 'HUMMER', 'MOMENTUM', 'CORAL REEF', 'QUICK SAND', 'HILUX', 'CANDLELIGHT', 'DEEP PURPLE', 'SUMMERSAND', 'STAR PLATINUM', 'SHIMMER', 'PINK OHARA', 'WHITE OHARA', 'PINK MONDIAL', 'BLESSING', 'PINK AMARETO', 'TIFFANY', 'YELLOW BIKINI', 'QUEEN BERRY', 'MOODY BLUE', 'SWAN', 'HIGH MAGIC', 'EXPLORER', 'DANCING RED', 'VENDELA'];
-const state = { inventory: [], inventoryFingerprint: '', inventoryRefreshPromise: null, inventoryLastSyncedAt: null, inventorySyncError: '', refreshVersion: 0, reconciliationSources: [], adjustments: [], remissions: [], portalOrders: [], historyRows: [], historyHasMore: false, historyVersion: 0, historyLoading: false, prices: [], transfers: [], gradeTransfers: [], waste: [], priceDrafts: [], editingPriceClientKey: null, expandedPriceClients: new Set(), selectedPriceGrades: new Map(), lines: [], activeRemission: null, editingDocumentPrices: false, reportsUnlocked: false, reportRows: [], wasteReport: [], movementsReport: { adjustments: [], transfers: [], gradeTransfers: [] }, inventoryReport: null, reportRange: '', stepGrade: 'ALL', config: {}, totals: {}, activeView: 'dashboard', selectedDate: '', selectedGrade: 'ALL' };
+const state = { inventory: [], inventoryFingerprint: '', inventoryRefreshPromise: null, inventoryLastSyncedAt: null, inventorySyncError: '', refreshVersion: 0, reconciliationSources: [], adjustments: [], remissions: [], portalOrders: [], historyRows: [], historyHasMore: false, historyVersion: 0, historyLoading: false, prices: [], portalPrices: {}, transfers: [], gradeTransfers: [], waste: [], priceDrafts: [], editingPriceClientKey: null, expandedPriceClients: new Set(), selectedPriceGrades: new Map(), lines: [], activeRemission: null, editingDocumentPrices: false, reportsUnlocked: false, reportRows: [], wasteReport: [], movementsReport: { adjustments: [], transfers: [], gradeTransfers: [] }, inventoryReport: null, reportRange: '', stepGrade: 'ALL', config: {}, totals: {}, activeView: 'dashboard', selectedDate: '', selectedGrade: 'ALL' };
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const money = value => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', currencyDisplay: 'code', maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -36,13 +36,14 @@ async function refreshAll() {
   const inventoryRefresh = refreshInventory().catch(() => false);
   const shortageRefresh = refreshPortalShortages().catch(() => false);
   const ordersRefresh = ['orders', 'new-remission'].includes(state.activeView) ? refreshPortalOrders().catch(() => false) : Promise.resolve();
-  const results = await Promise.allSettled([api('/api/dashboard', fresh), api('/api/config', fresh), api('/api/price-lists', fresh), api('/api/export-transfers', fresh), api('/api/inventory/reconciliation', fresh), api('/api/inventory/waste', fresh), api('/api/inventory/grade-transfers', fresh)]);
+  const results = await Promise.allSettled([api('/api/dashboard', fresh), api('/api/config', fresh), api('/api/price-lists', fresh), api('/api/export-transfers', fresh), api('/api/inventory/reconciliation', fresh), api('/api/inventory/waste', fresh), api('/api/inventory/grade-transfers', fresh), api('/api/portal-prices', fresh)]);
   await Promise.all([inventoryRefresh, shortageRefresh, ordersRefresh]);
   if (version !== state.refreshVersion) return;
-  const [dashboard, config, prices, transfers, reconciliation, waste, gradeTransfers] = results;
+  const [dashboard, config, prices, transfers, reconciliation, waste, gradeTransfers, portalPrices] = results;
   if (dashboard.status === 'fulfilled') { state.remissions = dashboard.value.remissions; state.totals = dashboard.value.totals; renderDashboard(); }
   if (config.status === 'fulfilled') state.config = config.value;
   if (prices.status === 'fulfilled') { state.prices = normalizePriceList(prices.value); renderPrices(); }
+  if (portalPrices.status === 'fulfilled') { state.portalPrices = portalPrices.value; renderActivePortalPrices(); }
   if (transfers.status === 'fulfilled') { state.transfers = transfers.value; renderTransfers(); }
   if (reconciliation.status === 'fulfilled') { state.reconciliationSources = reconciliation.value.sources; state.adjustments = reconciliation.value.adjustments; renderReconciliation(); }
   if (waste.status === 'fulfilled') { state.waste = waste.value; renderWaste(); }
@@ -56,7 +57,7 @@ function renderInventorySyncStatus() {
 }
 
 let shortageFingerprint = '';
-const portalGradeNames = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', EUCALIPTO: 'Eucalipto' };
+const portalGradeNames = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', '40': 'Exportación 40 cm', EUCALIPTO: 'Eucalipto' };
 async function refreshPortalShortages() {
   const result = await api('/api/inventory/portal-shortages', { cache: 'no-store' });
   const shortages = result.enabled ? result.shortages : [];
@@ -410,10 +411,31 @@ function clientKey(value) {
 }
 
 const defaultPriceByGrade = { NACIONAL: 10500, BAJAS: 12000, 'NACIONAL GRANEL': 7500, 'BAJAS GRANEL': 9500, HOJA: 700 };
+function renderActivePortalPrices() {
+  const target = $('#active-portal-prices');
+  if (!target) return;
+  const prices = state.portalPrices;
+  if (!prices || !Object.keys(prices).length) { target.textContent = 'Los precios del portal aún no están disponibles.'; return; }
+  const labels = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', '40': 'Exportación 40 cm' };
+  target.innerHTML = `<h3>Precios activos para pedidos y remisiones</h3><div class="price-client-items">${Object.entries(labels).map(([grade, label]) => `<div><strong>${label}</strong><b>${prices[grade] ? money(prices[grade]) : 'Sin precio'} / ramo${grade !== '40' ? `<small> · Rojos: ${money(prices.red?.[grade] ?? prices[grade])}</small>` : ''}</b></div>`).join('')}</div><p>Para cambiarlos, entra al administrador del portal de clientes y abre “Precios del portal y remisiones”.</p>`;
+}
 function selectedPrice(clientName, variety, gradeCm) {
   const prices = Array.isArray(state.prices) ? state.prices : [];
   const client = clientKey(clientName);
+  const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id')?.value);
+  const color = state.portalPrices.colors?.[clientKey(variety)];
+  if (order && color) {
+    const saved = order.items.find(item => item.grade === gradeCm && item.color === color)
+      || order.items.find(item => item.grade === gradeCm && item.color === 'COLORES SURTIDOS' && color !== 'ROJOS');
+    if (saved?.bunches) return { pricePerBunch: Number(saved.subtotal) / Number(saved.bunches) };
+  }
   if (['PRESTIGE', 'PRESTIGIO PERSONAL'].includes(client) && gradeCm === 'NACIONAL') return { pricePerBunch: 5000 };
+  if (['NACIONAL','BAJAS','NACIONAL GRANEL','BAJAS GRANEL','40'].includes(gradeCm)) {
+    const red = color === 'ROJOS';
+    const shared = red ? state.portalPrices.red?.[gradeCm] : null;
+    const amount = Number(shared ?? state.portalPrices[gradeCm]);
+    if (Number.isFinite(amount) && amount > 0) return { pricePerBunch: amount };
+  }
   return prices.find(row => client && clientKey(row.clientName) === client && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
     || prices.find(row => !row.clientName && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
     || (defaultPriceByGrade[gradeCm] ? { pricePerBunch: defaultPriceByGrade[gradeCm] } : null);

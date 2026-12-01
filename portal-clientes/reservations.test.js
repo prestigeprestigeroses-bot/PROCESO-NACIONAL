@@ -25,10 +25,21 @@ test('rechaza un surtido que supera los colores disponibles', () => {
   ], ['BLANCOS', 'AMARILLOS']), /No hay suficientes ramos/);
 });
 
-test('eucalipto se pide por tallos sin reservar ramos de rosas', () => {
-  assert.deepEqual(allocateReservations(catalog, [
-    { color: 'EUCALIPTO', grade: 'EUCALIPTO', bunches: 10 }
-  ], ['BLANCOS', 'AMARILLOS']), []);
+test('exportación 40 comparte sus 10 ramos por color con surtidos', () => {
+  const exportCatalog = [
+    { color: 'ROJOS', grades: { '40': { bunches: 10, stems: 0 } } },
+    { color: 'BLANCOS', grades: { '40': { bunches: 10, stems: 0 } } },
+    { color: 'AMARILLOS', grades: { '40': { bunches: 10, stems: 0 } } },
+    { color: 'COLORES SURTIDOS', grades: { '40': { bunches: 20, stems: 0 } } }
+  ];
+  const allocations = allocateReservations(exportCatalog, [
+    { color: 'BLANCOS', grade: '40', bunches: 8 },
+    { color: 'COLORES SURTIDOS', grade: '40', bunches: 10 }
+  ], ['BLANCOS', 'AMARILLOS']);
+  const available = applyReservations(exportCatalog, allocations, ['BLANCOS', 'AMARILLOS']);
+  assert.equal(available[1].grades['40'].bunches, 0);
+  assert.equal(available[2].grades['40'].bunches, 2);
+  assert.equal(available[3].grades['40'].bunches, 2);
 });
 
 test('surtidos comparte los 16 ramos no rojos sin duplicar el inventario', () => {

@@ -11,6 +11,7 @@ const { allocateReservations, applyReservations } = require('./reservations');
 const { customerPrices, planAdditions } = require('./order-amendment');
 const { buildInventoryOverview } = require('./inventory-overview');
 const { colorGroups, colorOf } = require('./colors');
+const { roseGrades, exportGrade } = require('./pricing');
 const whatsapp = require('./whatsapp');
 
 if (!process.env.DATABASE_URL) throw new Error('Configure DATABASE_URL en las variables del servicio o en portal-clientes/.env');
@@ -20,11 +21,11 @@ if (!adminPassword || !sessionSecret) throw new Error('Configure PORTAL_ADMIN_PA
 const app = express();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false });
 const secret = sessionSecret;
-const grades = ['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL', 'EUCALIPTO'];
+const grades = [...roseGrades, exportGrade];
 const assortedColor = 'COLORES SURTIDOS';
 const regularColors = colorGroups.map(([name]) => name);
 const assortedColors = regularColors.filter(color => color !== 'ROJOS');
-const colors = [...regularColors, assortedColor, 'EUCALIPTO'];
+const colors = [...regularColors, assortedColor];
 const norm = value => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
 function loginIdentifier(value) {
   const identifier = String(value || '').trim();
@@ -87,12 +88,15 @@ function fail(res, error, code = 400) { res.status(code).json({ error: error.mes
 async function prices(connection = pool, customerId = null) {
   const { rows } = await connection.query('SELECT grade, price_per_bunch FROM portal_prices ORDER BY grade');
   const result = Object.fromEntries(rows.map(row => [row.grade, Number(row.price_per_bunch)]));
+  const red = await connection.query("SELECT grade,price_per_bunch FROM portal_color_prices WHERE color='ROJOS'");
+  result.red = Object.fromEntries(red.rows.map(row => [row.grade, Number(row.price_per_bunch)]));
   if (customerId === null) return result;
   const customer = await connection.query('SELECT name,login_identifier FROM portal_customers WHERE id=$1', [customerId]);
   return customerPrices(result, customer.rows[0]?.name, customer.rows[0]?.login_identifier);
 }
 function summarize(lots) {
   const result = Object.fromEntries(colors.map(color => [color, { color, grades: Object.fromEntries(grades.map(grade => [grade, { bunches: 0, stems: 0 }])) }]));
+  for (const color of regularColors) result[color].grades[exportGrade].bunches = 10;
   for (const lot of lots) {
     const color = colorOf.get(norm(lot.variety));
     if (!color || !result[color].grades[lot.gradeCm]) continue;
@@ -112,9 +116,10 @@ async function availability(connection = pool, excludeOrderId = null) {
   const { rows: reservations } = await connection.query(`
     SELECT r.color,r.grade,SUM(r.bunches)::int AS bunches
     FROM portal_inventory_reservations r JOIN portal_orders o ON o.id=r.order_id
-    WHERE o.status IN ('PENDIENTE','APROBADO') AND ($1::bigint IS NULL OR o.id<>$1)
+    WHERE (o.status IN ('PENDIENTE','APROBADO') OR (r.grade=$2 AND o.status IN ('DESPACHADO','DESPACHADO_MANUAL')))
+      AND ($1::bigint IS NULL OR o.id<>$1)
     GROUP BY r.color,r.grade
-  `, [excludeOrderId]);
+  `, [excludeOrderId, exportGrade]);
   return applyReservations(summarize(lots), reservations, assortedColors);
 }
 let whatsappBusy = false;
@@ -202,6 +207,11 @@ async function init() {
     CREATE TABLE IF NOT EXISTS portal_prices (
       grade VARCHAR(40) PRIMARY KEY, price_per_bunch NUMERIC(12,2) NOT NULL CHECK (price_per_bunch > 0), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS portal_color_prices (
+      color VARCHAR(40) NOT NULL, grade VARCHAR(40) NOT NULL,
+      price_per_bunch NUMERIC(12,2) NOT NULL CHECK (price_per_bunch > 0),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (color,grade)
+    );
     CREATE TABLE IF NOT EXISTS portal_orders (
       id BIGSERIAL PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES portal_customers(id), status VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
       total NUMERIC(14,2) NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', pickup_date DATE, pickup_hour SMALLINT, rejection_reason TEXT NOT NULL DEFAULT '',
@@ -253,7 +263,7 @@ async function init() {
   await pool.query('ALTER TABLE portal_customer_notifications ADD COLUMN IF NOT EXISTS order_revision INTEGER NOT NULL DEFAULT 1');
   await pool.query('ALTER TABLE portal_customers ADD COLUMN IF NOT EXISTS login_identifier VARCHAR(30)');
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS portal_customers_login_identifier_unique ON portal_customers (LOWER(login_identifier)) WHERE login_identifier IS NOT NULL');
-  for (const [grade, price] of [['NACIONAL', 10500], ['BAJAS', 12000], ['NACIONAL GRANEL', 7500], ['BAJAS GRANEL', 9500], ['EUCALIPTO', 700]]) {
+  for (const [grade, price] of [['NACIONAL', 10500], ['BAJAS', 12000], ['NACIONAL GRANEL', 7500], ['BAJAS GRANEL', 9500]]) {
     await pool.query('INSERT INTO portal_prices(grade,price_per_bunch) VALUES($1,$2) ON CONFLICT DO NOTHING', [grade, price]);
   }
 }
@@ -281,7 +291,7 @@ app.post('/api/login', async (req, res) => {
   } catch (e) { fail(res, e, 401); }
 });
 app.post('/api/logout', (_req, res) => { res.setHeader('Set-Cookie', 'portal_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true }); });
-app.get('/api/catalog', auth('customer'), async (req, res) => { try { res.json({ colors: await availability(), prices: await prices(pool, req.session.id), automaticWhatsApp: Boolean(whatsapp.customerConfig()), pricingPolicy: 'locked_by_grade' }); } catch (e) { fail(res, e, 500); } });
+app.get('/api/catalog', auth('customer'), async (req, res) => { try { res.json({ colors: await availability(), prices: await prices(pool, req.session.id), automaticWhatsApp: Boolean(whatsapp.customerConfig()), pricingPolicy: 'locked_by_tier' }); } catch (e) { fail(res, e, 500); } });
 app.get('/api/catalog/events', auth('customer'), (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
   res.flushHeaders();
@@ -335,7 +345,7 @@ app.post('/api/orders', auth('customer'), async (req, res) => {
     const requested = new Map();
     for (const item of items) {
       const color = norm(item.color), grade = norm(item.grade), bunches = Number(item.bunches);
-      if (!colors.includes(color) || !grades.includes(grade) || (grade === 'EUCALIPTO') !== (color === 'EUCALIPTO') || !Number.isSafeInteger(bunches) || bunches < 1 || bunches > 10000) throw new Error('Cantidad o producto no válido.');
+      if (!colors.includes(color) || !grades.includes(grade) || !Number.isSafeInteger(bunches) || bunches < 1 || bunches > 10000) throw new Error('Cantidad o producto no válido.');
       const key = `${color}|${grade}`; requested.set(key, (requested.get(key) || 0) + bunches);
     }
     const requestedItems = [...requested].map(([key, bunches]) => {
@@ -403,7 +413,7 @@ app.get('/api/admin/inventory', auth('admin'), async (_req, res) => {
       ORDER BY o.id DESC
     `);
     await client.query('COMMIT');
-    const inventory = buildInventoryOverview(root, reservations, grades, assortedColor);
+    const inventory = buildInventoryOverview(root, reservations, roseGrades, assortedColor);
     res.json({ inventory, updatedAt: new Date().toISOString() });
   } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); }
   finally { client.release(); }
@@ -459,7 +469,33 @@ app.delete('/api/admin/customers/:id', auth('admin'), async (req, res) => {
   } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); } finally { client.release(); }
 });
 app.put('/api/admin/prices', auth('admin'), async (req, res) => {
-  try { for (const grade of grades) { const value = Number(req.body[grade]); if (!Number.isSafeInteger(value) || value < 1 || value > 100000000) throw new Error(`Precio inválido para ${grade}.`); } for (const grade of grades) await pool.query('UPDATE portal_prices SET price_per_bunch=$1,updated_at=NOW() WHERE grade=$2', [req.body[grade], grade]); broadcastCatalogChanged(); res.json({ prices: await prices() }); } catch (e) { fail(res, e); }
+  const client = await pool.connect();
+  try {
+    for (const grade of grades) {
+      const value = req.body[grade];
+      if (grade === exportGrade && (value === '' || value == null)) continue;
+      if (!Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 100000000) throw new Error(`Precio inválido para ${grade}.`);
+    }
+    if (req.body.red != null) for (const grade of roseGrades) {
+      const value = req.body.red[grade];
+      if (value !== '' && value != null && (!Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 100000000)) throw new Error(`Precio inválido para rojo · ${grade}.`);
+    }
+    await client.query('BEGIN');
+    for (const grade of grades) {
+      const value = req.body[grade];
+      if (grade === exportGrade && (value === '' || value == null)) await client.query('DELETE FROM portal_prices WHERE grade=$1', [grade]);
+      else await client.query('INSERT INTO portal_prices(grade,price_per_bunch) VALUES($1,$2) ON CONFLICT (grade) DO UPDATE SET price_per_bunch=EXCLUDED.price_per_bunch,updated_at=NOW()', [grade, Number(value)]);
+    }
+    if (req.body.red != null) for (const grade of roseGrades) {
+      const value = req.body.red[grade];
+      if (value === '' || value == null) await client.query("DELETE FROM portal_color_prices WHERE color='ROJOS' AND grade=$1", [grade]);
+      else await client.query("INSERT INTO portal_color_prices(color,grade,price_per_bunch) VALUES('ROJOS',$1,$2) ON CONFLICT (color,grade) DO UPDATE SET price_per_bunch=EXCLUDED.price_per_bunch,updated_at=NOW()", [grade, Number(value)]);
+    }
+    await client.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ prices: await prices() });
+  } catch (e) { await client.query('ROLLBACK'); fail(res, e); }
+  finally { client.release(); }
 });
 app.post('/api/admin/orders/:id/modifications', auth('admin'), async (req, res) => {
   const id = Number(req.params.id);

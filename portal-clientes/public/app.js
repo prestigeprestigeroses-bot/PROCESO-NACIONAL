@@ -1,9 +1,9 @@
 const $ = id => document.getElementById(id);
 const format = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(n || 0));
-const gradeNames = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', EUCALIPTO: 'Eucalipto', 'EXPORTACION GRANEL': 'Exportación granel' };
-const gradeOrder = ['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL', 'EUCALIPTO'];
-const matrixGradeOrder = ['NACIONAL', 'NACIONAL GRANEL', 'BAJAS', 'BAJAS GRANEL', 'EUCALIPTO'];
-const priceUnit = grade => grade === 'EUCALIPTO' ? 'tallo' : (grade === 'NACIONAL GRANEL' || grade === 'BAJAS GRANEL' ? 'tabaco' : 'ramo');
+const gradeNames = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', '40': 'Exportación 40 cm', EUCALIPTO: 'Eucalipto' };
+const gradeOrder = ['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL', '40'];
+const matrixGradeOrder = ['NACIONAL', 'NACIONAL GRANEL', 'BAJAS', 'BAJAS GRANEL', '40'];
+const priceUnit = grade => grade === 'EUCALIPTO' ? 'tallo' : grade === 'NACIONAL GRANEL' || grade === 'BAJAS GRANEL' ? 'tabaco' : 'ramo';
 const unit = (grade, quantity) => grade === 'EUCALIPTO' ? `${quantity} ${quantity === 1 ? 'tallo' : 'tallos'}` : `${quantity} ${quantity === 1 ? 'ramo' : 'ramos'}`;
 let myOrders = [];
 const swatches = { ROJOS:'#bb2137',BLANCOS:'#ece9e2','ROSADOS CLAROS':'#f5b4ca','ROSADOS MEDIOS':'#e77aa4','ROSADOS FUERTES':'#ca4178',AMARILLOS:'#efc84d',MORADOS:'#80619b',NARANJAS:'#e88745',PEACH:'#f3a98e',ARENA:'#c4ac88',EUCALIPTO:'#3d8a60','COLORES SURTIDOS':'linear-gradient(135deg,#d74453,#f2cf55,#83bb9c,#9d7ac3)' };
@@ -49,19 +49,23 @@ function previousUnitPrice(item) {
   if (Number.isFinite(quantity) && quantity > 0 && Number.isFinite(subtotal) && subtotal > 0) return subtotal / quantity;
   return null;
 }
-function priceForPickup(grade) {
-  const prior = existingPickupOrder($('pickup-date').value)?.items?.find(item => item.grade === grade);
-  return previousUnitPrice(prior) ?? Number(prices[grade] || 0);
+function currentPrice(color, grade) {
+  return Number((color === 'ROJOS' ? prices.red?.[grade] : null) ?? prices[grade] ?? 0);
+}
+function priceTier(color, grade) { return `${color === 'ROJOS' ? 'ROJOS' : 'OTROS'}|${grade}`; }
+function priceForPickup(color, grade) {
+  const prior = existingPickupOrder($('pickup-date').value)?.items?.find(item => priceTier(item.color, item.grade) === priceTier(color, grade));
+  return previousUnitPrice(prior) ?? currentPrice(color, grade);
 }
 function priceIssueForOrder(existing) {
   if (!existing) return '';
   for (const [key] of cart) {
-    const grade = key.split('|')[1];
-    const previous = existing.items?.find(item => item.grade === grade);
+    const [color, grade] = key.split('|');
+    const previous = existing.items?.find(item => priceTier(item.color, item.grade) === priceTier(color, grade));
     if (!previous) continue;
     const saved = previousUnitPrice(previous);
     if (saved === null) return `No se pudo comprobar el precio anterior de ${gradeNames[grade] || grade}. Comunícate con el administrador antes de actualizar el pedido.`;
-    if (saved !== Number(prices[grade]) && pricingPolicy !== 'locked_by_grade') return 'El precio anterior ya se ve en pantalla, pero el servidor aún no está actualizado para conservarlo. Espera a que se publique la actualización antes de agregar productos.';
+    if (saved !== currentPrice(color, grade) && pricingPolicy !== 'locked_by_tier') return 'El precio anterior ya se ve en pantalla, pero el servidor aún no está actualizado para conservarlo. Espera a que se publique la actualización antes de agregar productos.';
   }
   return '';
 }
@@ -69,20 +73,20 @@ function renderReviewSummary() {
   const existing = existingPickupOrder($('pickup-date').value);
   const additions = [...cart].map(([key, quantity]) => {
     const [color, grade] = key.split('|');
-    return { color, grade, quantity, price: priceForPickup(grade) };
+    return { color, grade, quantity, price: priceForPickup(color, grade) };
   });
   const addedTotal = additions.reduce((sum, item) => sum + item.quantity * item.price, 0);
   const priorPrices = new Map();
-  for (const { grade } of additions) {
-    const previous = existing?.items?.find(item => item.grade === grade);
+  for (const { color, grade } of additions) {
+    const previous = existing?.items?.find(item => priceTier(item.color, item.grade) === priceTier(color, grade));
     const saved = previousUnitPrice(previous);
-    if (saved !== null && saved !== Number(prices[grade])) priorPrices.set(grade, saved);
+    if (saved !== null && saved !== currentPrice(color, grade)) priorPrices.set(priceTier(color, grade), { color, grade, old: saved, current: currentPrice(color, grade) });
   }
   const products = additions.map(({ color, grade, quantity, price }) => {
     const background = color === 'COLORES SURTIDOS' ? rainbow : (colorTints[color] || '#f7eff2');
     return `<div class="review-product" style="--review-tint:${background}"><div class="review-product-name"><span class="review-swatch" style="background:${color === 'COLORES SURTIDOS' ? rainbow : (swatches[color] || '#ddd')}"></span><div><strong>${esc(color)}</strong><small>${esc(gradeNames[grade] || grade)}</small></div></div><div class="review-product-numbers"><span>${unit(grade, quantity)}</span><small>${format(price)} / ${priceUnit(grade)}</small><strong>${format(quantity * price)}</strong></div></div>`;
   }).join('');
-  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Tu pedido #${existing.id} mantiene el precio anterior:</strong><ul>${[...priorPrices].map(([grade, price]) => `<li><strong>${esc(gradeNames[grade] || grade)}: ${format(price)} / ${priceUnit(grade)}</strong> (precio nuevo: ${format(prices[grade])})</li>`).join('')}</ul><p>Si pides estas categorías para otro día, se aplicará el precio nuevo.</p></div>` : '';
+  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Tu pedido #${existing.id} mantiene el precio anterior:</strong><ul>${[...priorPrices.values()].map(({ color, grade, old, current }) => `<li><strong>${color === 'ROJOS' ? 'Rojos · ' : ''}${esc(gradeNames[grade] || grade)}: ${format(old)} / ${priceUnit(grade)}</strong> (precio nuevo: ${format(current)})</li>`).join('')}</ul><p>Si pides estas categorías para otro día, se aplicará el precio nuevo.</p></div>` : '';
   const total = existing ? `<div class="review-total"><span>Productos que agregas</span><strong>${format(addedTotal)}</strong></div><div class="review-total review-total--accumulated"><span>Nuevo total del pedido</span><strong>${format(Number(existing.total) + addedTotal)}</strong></div>` : `<div class="review-total"><span>Total estimado</span><strong>${format(addedTotal)}</strong></div>`;
   $('review-items').innerHTML = `${notice}<div class="review-list">${products}</div>${total}`;
 }
@@ -90,16 +94,16 @@ function cartIssue() {
   const byColor = new Map(catalog.map(row => [row.color, row]));
   for (const [key, quantity] of cart) {
     const [color, grade] = key.split('|');
-    if (color === 'EUCALIPTO' && grade === 'EUCALIPTO') continue;
+    if (currentPrice(color, grade) <= 0) return `Falta configurar el precio de ${gradeNames[grade] || grade}.`;
     const available = byColor.get(color)?.grades[grade]?.bunches || 0;
     if (quantity > available) return `${gradeNames[grade] || grade} de ${color}: quedan ${available} ramos. Ajusta el pedido según el inventario actualizado.`;
   }
-  for (const grade of gradeOrder.filter(value => value !== 'EUCALIPTO')) {
-    const stock = catalog.filter(row => !['ROJOS', 'COLORES SURTIDOS', 'EUCALIPTO'].includes(row.color))
+  for (const grade of gradeOrder) {
+    const stock = catalog.filter(row => !['ROJOS', 'COLORES SURTIDOS'].includes(row.color))
       .reduce((sum, row) => sum + (row.grades[grade]?.bunches || 0), 0);
     const selected = [...cart].filter(([key]) => {
       const [color, itemGrade] = key.split('|');
-      return itemGrade === grade && !['ROJOS', 'EUCALIPTO'].includes(color);
+      return itemGrade === grade && color !== 'ROJOS';
     }).reduce((sum, [, quantity]) => sum + quantity, 0);
     if (selected > stock) return `${gradeNames[grade]}: los colores surtidos y los colores individuales comparten ${stock} ramos. Reduce el pedido para continuar.`;
   }
@@ -116,9 +120,15 @@ function syncOrderState(updateError = true) {
 function renderCatalog() {
   const available = catalog;
   if (!available.length) { $('catalog').innerHTML = '<p class="catalog-hint">No hay flor disponible por ahora.</p>'; renderCart(); return; }
-  $('catalog').innerHTML = `<div class="matrix-availability-key"><span>CANTIDAD DISPONIBLE</span></div><div class="order-matrix-scroll"><table class="order-matrix"><thead><tr class="matrix-desktop-header"><th scope="col">Color</th>${matrixGradeOrder.map(grade => `<th scope="col" data-grade="${grade}"><span>${esc(gradeNames[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr><tr class="matrix-mobile-group"><th scope="col" rowspan="2">Color</th><th scope="colgroup" colspan="2" data-family="nacional">NACIONAL</th><th scope="colgroup" colspan="2" data-family="bajas">BAJAS</th><th scope="col" rowspan="2" data-grade="EUCALIPTO">Eucalipto<small>${format(prices.EUCALIPTO)} / tallo</small></th></tr><tr class="matrix-mobile-grades">${matrixGradeOrder.slice(0, 4).map(grade => `<th scope="col" data-grade="${grade}"><span>${esc(({ NACIONAL: 'Bonchado', 'NACIONAL GRANEL': 'Granel', BAJAS: 'Bonchadas', 'BAJAS GRANEL': 'Granel' })[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr></thead><tbody>${available.map(row => `<tr><th scope="row"><span class="matrix-color"><span class="swatch" style="background:${row.color === 'COLORES SURTIDOS' ? rainbow : (swatches[row.color] || '#ddd')}"></span>${esc(row.color)}</span></th>${matrixGradeOrder.map(grade => { const eucalyptus = row.color === 'EUCALIPTO' && grade === 'EUCALIPTO', stock = row.grades[grade]?.bunches || 0, qty = cart.get(cartKey(row.color,grade)) || 0, limit = eucalyptus ? 10000 : stock; return `<td>${stock || eucalyptus || qty ? `<div class="matrix-cell ${eucalyptus ? 'matrix-cell--free' : ''} ${qty ? 'matrix-cell--selected' : ''}"><button data-action="minus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty ? '' : 'disabled'} aria-label="Quitar ${esc(gradeNames[grade])} de ${esc(row.color)}">−</button><input data-color="${esc(row.color)}" data-grade="${esc(grade)}" type="number" inputmode="numeric" min="0" max="${limit}" value="${qty}" aria-label="${eucalyptus ? 'Tallos de eucalipto' : `Ramos de ${esc(row.color)}, ${esc(gradeNames[grade])}`}"><button data-action="plus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty >= limit ? 'disabled' : ''} aria-label="Agregar ${esc(gradeNames[grade])} de ${esc(row.color)}">+</button><small>${eucalyptus ? 'Tallos · cantidad libre' : `● ${stock} unds`}</small></div>` : '<div class="matrix-empty" aria-label="Sin disponibilidad">—</div>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><p class="matrix-help">Colores surtidos usa los mismos ramos de los demás colores, excepto rojos. Eucalipto se pide por tallos y no descuenta rosas.</p>`;
-
-  $('catalog').querySelector('.matrix-help')?.remove();
+  const column = grade => `<th scope="col" data-grade="${grade}"><span>${esc(gradeNames[grade])}</span><small>${prices[grade] ? `${format(prices[grade])} / ${priceUnit(grade)}` : 'Sin precio'}</small></th>`;
+  const rows = available.map(row => `<tr><th scope="row"><span class="matrix-color"><span class="swatch" style="background:${row.color === 'COLORES SURTIDOS' ? rainbow : (swatches[row.color] || '#ddd')}"></span>${esc(row.color)}</span></th>${matrixGradeOrder.map(grade => {
+    const stock = row.grades[grade]?.bunches || 0;
+    const qty = cart.get(cartKey(row.color, grade)) || 0;
+    const price = currentPrice(row.color, grade), priced = price > 0;
+    return `<td>${stock || qty ? `<div class="matrix-cell ${qty ? 'matrix-cell--selected' : ''}"><button data-action="minus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty && priced ? '' : 'disabled'} aria-label="Quitar ${esc(gradeNames[grade])} de ${esc(row.color)}">−</button><input data-color="${esc(row.color)}" data-grade="${esc(grade)}" type="number" inputmode="numeric" min="0" max="${stock}" value="${qty}" ${priced ? '' : 'disabled'} aria-label="Ramos de ${esc(row.color)}, ${esc(gradeNames[grade])}"><button data-action="plus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty >= stock || !priced ? 'disabled' : ''} aria-label="Agregar ${esc(gradeNames[grade])} de ${esc(row.color)}">+</button><small>● ${stock} unds</small>${!priced ? '<small>Sin precio</small>' : row.color === 'ROJOS' && prices.red?.[grade] ? `<small>${format(price)} / ${priceUnit(grade)}</small>` : ''}</div>` : '<div class="matrix-empty" aria-label="Sin disponibilidad">—</div>'}</td>`;
+  }).join('')}</tr>`).join('');
+  $('catalog').innerHTML = `<div class="matrix-availability-key"><span>CANTIDAD DISPONIBLE</span></div><div class="order-matrix-scroll"><table class="order-matrix"><thead><tr class="matrix-desktop-header"><th scope="col">Color</th>${matrixGradeOrder.map(column).join('')}</tr><tr class="matrix-mobile-group"><th scope="col" rowspan="2">Color</th><th scope="colgroup" colspan="2" data-family="nacional">NACIONAL</th><th scope="colgroup" colspan="2" data-family="bajas">BAJAS</th><th scope="col" rowspan="2" data-grade="40">Exportación 40 cm<small>${format(prices['40'])} / ramo</small></th></tr><tr class="matrix-mobile-grades">${matrixGradeOrder.slice(0, 4).map(grade => `<th scope="col" data-grade="${grade}"><span>${esc(({ NACIONAL: 'Bonchado', 'NACIONAL GRANEL': 'Granel', BAJAS: 'Bonchadas', 'BAJAS GRANEL': 'Granel' })[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;  $('catalog').querySelector('.matrix-help')?.remove();
+  if (!prices['40']) $('catalog').querySelector('.matrix-mobile-group th[data-grade="40"] small').textContent = 'Sin precio';
   $('catalog').querySelectorAll('.matrix-cell').forEach(cell => {
     const input = cell.querySelector('input[data-color]');
     const trigger = document.createElement('button');
@@ -127,8 +137,9 @@ function renderCatalog() {
     trigger.dataset.quantityOpen = 'true';
     trigger.dataset.color = input.dataset.color;
     trigger.dataset.grade = input.dataset.grade;
+    trigger.disabled = input.disabled;
     trigger.setAttribute('aria-label', `Cambiar cantidad de ${input.getAttribute('aria-label')}`);
-    const stock = Number(input.max), selected = Number(input.value), free = input.dataset.grade === 'EUCALIPTO'; trigger.innerHTML = `<span class="mobile-stock-value">${free ? '∞' : stock}</span><small>${free ? 'Libre' : 'unds'}</small>${selected ? `<span class="mobile-picked">${selected} elegidos</span>` : ''}`;
+    const stock = Number(input.max), selected = Number(input.value); trigger.innerHTML = `<span class="mobile-stock-value">${stock}</span><small>${input.disabled ? 'Sin precio' : 'unds'}</small>${selected ? `<span class="mobile-picked">${selected} elegidos</span>` : ''}`;
     cell.append(trigger);
   });
   renderCart();
@@ -136,17 +147,18 @@ function renderCatalog() {
 }
 let quantityTarget = null;
 function openQuantityDialog(color, grade) {
-  const stock = grade === 'EUCALIPTO' ? 10000 : (catalog.find(row => row.color === color)?.grades[grade]?.bunches || 0);
+  const stock = catalog.find(row => row.color === color)?.grades[grade]?.bunches || 0;
   quantityTarget = { color, grade, stock };
   $('quantity-title').textContent = `${color} · ${gradeNames[grade] || grade}`;
-  $('quantity-available').textContent = grade === 'EUCALIPTO' ? 'Ingresa los tallos que necesitas.' : `${stock} unds`;
+  $('quantity-available').textContent = `${stock} unds · ${format(currentPrice(color, grade))} / ${priceUnit(grade)}`;
   $('quantity-value').max = String(stock);
   $('quantity-value').value = String(cart.get(cartKey(color, grade)) || 0);
   $('quantity-dialog').showModal();
   $('quantity-value').focus();
 }
 function setQuantity(color, grade, value) {
-  const stock = color === 'EUCALIPTO' && grade === 'EUCALIPTO' ? 10000 : (catalog.find(x => x.color === color)?.grades[grade]?.bunches || 0);
+  if (currentPrice(color, grade) <= 0 && Number(value) > 0) { toast(`Falta configurar el precio de ${gradeNames[grade] || grade}.`); return; }
+  const stock = catalog.find(x => x.color === color)?.grades[grade]?.bunches || 0;
   const quantity = Math.max(0, Math.min(stock, Math.trunc(Number(value) || 0)));
   const key = cartKey(color, grade), previous = cart.get(key) || 0;
   if (quantity) cart.set(key, quantity); else cart.delete(key);
@@ -154,14 +166,15 @@ function setQuantity(color, grade, value) {
   if (issue && quantity > previous) { if (previous) cart.set(key, previous); else cart.delete(key); toast(issue); }
   renderCatalog();
 }
-function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => sum+n*priceForPickup(key.split('|')[1]),0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || !count); }
+function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => { const [color, grade] = key.split('|'); return sum+n*priceForPickup(color, grade); },0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || !count); }
 async function loadCatalog() {
   const priorIssue = cartIssue();
   const data = await api('/api/catalog'); catalog = data.colors; prices = data.prices; automaticWhatsApp = data.automaticWhatsApp; previewMode = Boolean(data.previewMode); pricingPolicy = data.pricingPolicy || '';
+  for (const key of cart.keys()) { const [color, grade] = key.split('|'); if (currentPrice(color, grade) <= 0) cart.delete(key); }
   $('notification-hint').textContent = previewMode ? 'Vista previa: los pedidos son de muestra. No se usa la base de datos real ni se envían mensajes de WhatsApp.' : automaticWhatsApp ? '' : 'Los pedidos están temporalmente deshabilitados: falta configurar la confirmación automática de WhatsApp.';
   $('submit-order').textContent = 'Realizar pedido';
   const picker = $('color-select'), selected = picker.value; picker.replaceChildren(new Option('Selecciona un color', ''));
-  const available = catalog.filter(row => row.color === 'EUCALIPTO' || gradeOrder.some(grade => row.grades[grade].bunches > 0) || [...cart.keys()].some(key => key.startsWith(`${row.color}|`)));
+  const available = catalog.filter(row => gradeOrder.some(grade => row.grades[grade].bunches > 0) || [...cart.keys()].some(key => key.startsWith(`${row.color}|`)));
   for (const row of available) picker.add(new Option(row.color, row.color));
   $('color-options').innerHTML = available.map(row => `<button type="button" class="color-option ${row.color === 'COLORES SURTIDOS' ? 'assorted' : ''}" data-color-option="${esc(row.color)}" style="background-color:${colorTints[row.color] || '#fff'}"><span class="swatch" style="background:${swatches[row.color] || '#ddd'}"></span>${esc(row.color)}</button>`).join('');
   if ([...picker.options].some(option => option.value === selected)) picker.value = selected;
@@ -206,7 +219,7 @@ function orderProductsHtml(items) {
     const total = colors.reduce((sum, [, quantity]) => sum + quantity, 0);
     if (grade === 'EUCALIPTO') totalStems += total;
     else totalBunches += total;
-    const category = { NACIONAL: 'national', BAJAS: 'bajas', 'NACIONAL GRANEL': 'national-bulk', 'BAJAS GRANEL': 'bajas-bulk', EUCALIPTO: 'eucalyptus' }[grade] || 'other';
+    const category = { NACIONAL: 'national', BAJAS: 'bajas', 'NACIONAL GRANEL': 'national-bulk', 'BAJAS GRANEL': 'bajas-bulk', '40': 'export', EUCALIPTO: 'eucalyptus' }[grade] || 'other';
     const rows = colors.map(([color, quantity]) => `<li><span class="order-color"><span class="order-color-swatch" style="background:${color === 'COLORES SURTIDOS' ? rainbow : (swatches[color] || '#ddd')}"></span>${esc(color)}</span><strong>${unit(grade, quantity)}</strong></li>`).join('');
     return `<section class="order-category order-category--${category}"><div class="order-category-head"><h4>${esc(gradeNames[grade] || grade)}</h4><strong>${unit(grade, total)}</strong></div><ul>${rows}</ul></section>`;
   }).join('');
@@ -308,7 +321,7 @@ async function loadAdmin() {
   prices = data.prices;
   automaticWhatsApp = data.automaticWhatsApp;
   $('whatsapp-state').textContent = automaticWhatsApp ? 'Cada pedido nuevo se aprueba al registrarse. Se solicita un aviso a tu WhatsApp y una confirmación al cliente.' : 'La confirmación automática no está configurada: ' + data.whatsappConfigurationIssues.join('; ');
-  $('prices-form').innerHTML = gradeOrder.map(g => `<label>${gradeNames[g]} · COP / ${priceUnit(g)}<input name="${g}" type="number" min="1" step="1" value="${prices[g] || ''}" required></label>`).join('') + '<button class="primary">Guardar precios</button>';
+  $('prices-form').innerHTML = `<h3>Precios generales</h3>${gradeOrder.map(g => `<label>${gradeNames[g]} · COP / ${priceUnit(g)}<input name="${g}" type="number" min="1" step="1" value="${prices[g] || ''}" ${g === '40' ? 'placeholder="Configura para habilitar pedidos"' : 'required'}></label>`).join('')}<h3>Solo rojos</h3><p>Deja una casilla vacía para usar el precio general de esa categoría.</p>${gradeOrder.slice(0,4).map(g => `<label>Rojos · ${gradeNames[g]} · COP / ${priceUnit(g)}<input name="red:${g}" type="number" min="1" step="1" value="${prices.red?.[g] ?? ''}" placeholder="General: ${prices[g]}"></label>`).join('')}<button class="primary">Guardar precios</button>`;
   $('pending-count').textContent = data.orders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status)).length;
   renderAdminOrders(data.orders);
   const target = new URLSearchParams(location.search).get('pedido');
@@ -361,7 +374,7 @@ $('submit-order').addEventListener('click', async () => {
     const issue = syncOrderState();
     if (issue) throw new Error(issue);
     const items = [...cart].map(([key,bunches]) => { const [color,grade] = key.split('|'); return { color,grade,bunches }; });
-    const expectedAddedTotal = items.reduce((sum, item) => sum + item.bunches * priceForPickup(item.grade), 0);
+    const expectedAddedTotal = items.reduce((sum, item) => sum + item.bunches * priceForPickup(item.color, item.grade), 0);
     const result = await api('/api/orders', { method:'POST', body:JSON.stringify({ items, notes:$('order-notes').value, pickupDate:date, pickupHour:hour, expectedAddedTotal }) });
     cart.clear();
     $('review-dialog').close();
@@ -375,7 +388,7 @@ $('submit-order').addEventListener('click', async () => {
   finally { ordering = false; syncOrderState(false); }
 });
 $('close-order-success').addEventListener('click', () => $('order-success-dialog').close());
-$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); await api('/api/admin/prices',{method:'PUT',body:JSON.stringify(values)}); $('prices-message').textContent='Lista general actualizada. Los pedidos abiertos conservan sus precios por categoría.'; } catch(err) { $('prices-message').textContent=err.message; } });
+$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
 $('customer-form').addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/admin/customers',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}); e.target.reset(); $('customer-message').textContent='Cliente creado. Comparte sus datos de acceso por privado.'; await loadAdmin(); } catch(err) { $('customer-message').textContent=err.message; } });
 $('admin-customers').addEventListener('click', e => { const button = e.target.closest('[data-edit-customer]'); if (!button) return; const customer = adminCustomers.find(row => String(row.id) === button.dataset.editCustomer); if (!customer) return; const form = $('edit-customer-form'); form.elements.id.value = customer.id; form.elements.name.value = customer.name; form.elements.phone.value = customer.phone; form.elements.loginIdentifier.value = customer.login_identifier || ''; form.elements.password.value = ''; $('edit-customer-error').textContent = ''; $('edit-customer-dialog').showModal(); });
 $('admin-customers').addEventListener('click', async e => { const button = e.target.closest('[data-delete-customer]'); if (!button) return; const customer = adminCustomers.find(row => String(row.id) === button.dataset.deleteCustomer); if (!customer) return; const count = Number(customer.order_count || 0); if (!confirm(`¿Eliminar a ${customer.name} y sus ${count} pedido(s)? Esta acción no se puede deshacer.`)) return; button.disabled = true; try { await api(`/api/admin/customers/${customer.id}`, { method:'DELETE' }); await loadAdmin(); toast('Cliente y pedidos eliminados.'); } catch (error) { toast(error.message); button.disabled = false; } });

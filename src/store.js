@@ -3,6 +3,8 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { missingOrderItems } = require('./portal-order-fulfillment');
+const { colorOf, normalizeVariety } = require('../portal-clientes/colors');
+const { roseGrades, exportGrade, priceForColor } = require('../portal-clientes/pricing');
 
 const usePostgres = Boolean(process.env.DATABASE_URL);
 const dataDirectory = path.join(process.cwd(), '.data');
@@ -710,6 +712,21 @@ async function listPriceLists() {
   return result.rows.map(mapPriceList);
 }
 
+async function portalPrices(connection = pool) {
+  if (!usePostgres) return null;
+  const exists = await connection.query("SELECT to_regclass('public.portal_prices') AS base, to_regclass('public.portal_color_prices') AS overrides");
+  if (!exists.rows[0]?.base) return null;
+  const rows = await connection.query('SELECT grade,price_per_bunch FROM portal_prices');
+  const result = Object.fromEntries(rows.rows.map(row => [row.grade, Number(row.price_per_bunch)]));
+  result.red = {};
+  result.colors = Object.fromEntries(colorOf);
+  if (exists.rows[0].overrides) {
+    const red = await connection.query("SELECT grade,price_per_bunch FROM portal_color_prices WHERE color='ROJOS'");
+    result.red = Object.fromEntries(red.rows.map(row => [row.grade, Number(row.price_per_bunch)]));
+  }
+  return result;
+}
+
 async function savePriceList(input) {
   const clean = cleanPriceInput(input);
   if (prestigeClientKeys.has(clean.clientKey) && clean.gradeCm === 'NACIONAL') clean.pricePerBunch = prestigePrice;
@@ -774,6 +791,13 @@ async function ensureMemoryPrice(clientName, variety, gradeCm) {
 async function ensurePostgresPrice(connection, clientName, variety, gradeCm) {
   const key = normalizedText(clientName);
   const special = prestigeClientKeys.has(key) && gradeCm === 'NACIONAL';
+  if (special) return prestigePrice;
+  if (roseGrades.includes(gradeCm) || gradeCm === exportGrade) {
+    const shared = await portalPrices(connection);
+    const color = colorOf.get(normalizeVariety(variety));
+    const price = color ? priceForColor(shared, color, gradeCm) : Number(shared?.[gradeCm]);
+    if (Number.isFinite(price) && price > 0) return price;
+  }
   const result = await connection.query(
     `SELECT id,client_key,price_per_bunch FROM price_lists
      WHERE UPPER(TRIM(variety))=UPPER(TRIM($1)) AND grade_cm=$2 AND client_key = ANY($3::text[])
@@ -915,7 +939,7 @@ async function createRemission(input) {
       portalOrder = result.rows[0];
       if (!portalOrder || portalOrder.status !== 'APROBADO') throw new Error('El pedido seleccionado no existe o ya fue terminado. Actualice la lista.');
       if (normalizedText(details.clientName) !== normalizedText(portalOrder.name)) throw new Error(`El cliente de la remisión debe ser ${portalOrder.name}, como en el pedido #${portalOrderId}.`);
-      const orderItems = await client.query('SELECT color,grade,bunches FROM portal_order_items WHERE order_id=$1 ORDER BY id', [portalOrderId]);
+      const orderItems = await client.query('SELECT color,grade,bunches,price_per_bunch,subtotal FROM portal_order_items WHERE order_id=$1 ORDER BY id', [portalOrderId]);
       portalOrderItems = orderItems.rows;
       if (!portalOrderItems.length) throw new Error('El pedido seleccionado no tiene productos.');
     }
@@ -930,7 +954,11 @@ async function createRemission(input) {
         if (requested.bunches > available) throw new Error(`Stock insuficiente de ${selected.variety}. Quedan ${Math.max(available, 0)} ramos.`);
         selectedInThisRemission.set(requested.key, (selectedInThisRemission.get(requested.key) || 0) + requested.bunches);
       }
-      const price = requested.isDonation ? null : await ensurePostgresPrice(client, details.clientName, selected.variety, saleGrade);
+      const color = colorOf.get(normalizeVariety(selected.variety));
+      const savedPrice = portalOrderItems.find(row => row.grade === saleGrade && row.color === color)
+        || portalOrderItems.find(row => row.grade === saleGrade && row.color === 'COLORES SURTIDOS' && color !== 'ROJOS');
+      const price = requested.isDonation ? null : savedPrice ? Number(savedPrice.subtotal) / Number(savedPrice.bunches)
+        : await ensurePostgresPrice(client, details.clientName, selected.variety, saleGrade);
       if (!requested.isDonation && !price) throw new Error(`No hay precio configurado para ${selected.variety} · ${saleGrade}. Regístrelo en Lista de precios.`);
       const unitPriceBunch = requested.isDonation ? 0 : price;
       const stems = requested.type === 'eucalyptus' ? requested.stems : requested.bunches * selected.stemsPerBunch;
@@ -1262,7 +1290,7 @@ async function listPortalReservations() {
     FROM portal_inventory_reservations r
     JOIN portal_orders o ON o.id = r.order_id
     JOIN portal_customers c ON c.id = o.customer_id
-    WHERE o.status IN ('PENDIENTE', 'APROBADO')
+    WHERE o.status IN ('PENDIENTE', 'APROBADO') AND r.grade <> '40'
     GROUP BY r.order_id, c.name, o.pickup_date, r.color, r.grade
     ORDER BY o.pickup_date, r.order_id
   `);
@@ -1275,7 +1303,7 @@ async function listPortalOrders() {
   if (!tables[0].orders || !tables[0].items || !tables[0].customers) return null;
   const { rows } = await pool.query(`
     SELECT o.id, o.status, o.total, o.pickup_date::text AS pickup_date, o.pickup_hour,
-           o.created_at, c.name, c.phone, i.color, i.grade, i.bunches
+           o.created_at, c.name, c.phone, i.color, i.grade, i.bunches, i.price_per_bunch, i.subtotal
     FROM portal_orders o
     JOIN portal_customers c ON c.id = o.customer_id
     LEFT JOIN portal_order_items i ON i.order_id = o.id
@@ -1291,7 +1319,7 @@ async function listPortalOrders() {
       pickupHour: row.pickup_hour == null ? null : Number(row.pickup_hour),
       createdAt: row.created_at, name: row.name, phone: row.phone, items: []
     });
-    if (row.color && row.grade) orders.get(row.id).items.push({ color: row.color, grade: row.grade, bunches: Number(row.bunches) });
+    if (row.color && row.grade) orders.get(row.id).items.push({ color: row.color, grade: row.grade, bunches: Number(row.bunches), pricePerBunch: Number(row.price_per_bunch), subtotal: Number(row.subtotal) });
   }
   return [...orders.values()];
 }
@@ -1602,4 +1630,4 @@ async function inventoryReport(from, to) {
   return { from: start, to: end, opening, closing };
 }
 
-module.exports = { init, listInventory, listInventoryAdjustments, reconcileInventory, cancelInventoryAdjustment, saveInventory, adjustInventory, listPriceLists, savePriceList, deletePriceList, createRemission, assignRemissionItems, setRemissionPrices, updateRemissionNotes, cancelRemission, renumberRemissions, listExportTransfers, createExportTransfer, cancelExportTransfer, listGradeTransfers, createGradeTransfer, listWaste, listPortalReservations, listPortalOrders, createWaste, cancelWaste, listRemissions, searchRemissions, getRemission, dashboard, salesReport, wasteReport, movementsReport, inventoryReport, usePostgres };
+module.exports = { init, listInventory, listInventoryAdjustments, reconcileInventory, cancelInventoryAdjustment, saveInventory, adjustInventory, listPriceLists, portalPrices, savePriceList, deletePriceList, createRemission, assignRemissionItems, setRemissionPrices, updateRemissionNotes, cancelRemission, renumberRemissions, listExportTransfers, createExportTransfer, cancelExportTransfer, listGradeTransfers, createGradeTransfer, listWaste, listPortalReservations, listPortalOrders, createWaste, cancelWaste, listRemissions, searchRemissions, getRemission, dashboard, salesReport, wasteReport, movementsReport, inventoryReport, usePostgres };

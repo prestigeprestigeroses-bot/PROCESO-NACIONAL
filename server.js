@@ -180,6 +180,7 @@ app.get('/api/inventory/waste', requireAuth, async (_request, response, next) =>
 app.post('/api/inventory/waste', requireAuth, async (request, response, next) => { try { response.status(201).json(await store.createWaste(request.body)); } catch (error) { next(error); } });
 app.put('/api/inventory/waste/:id/cancel', requireAuth, async (request, response, next) => { try { response.json(await store.cancelWaste(request.params.id, request.body)); } catch (error) { next(error); } });
 app.get('/api/price-lists', requireAuth, async (_request, response, next) => { try { response.json(await store.listPriceLists()); } catch (error) { next(error); } });
+app.get('/api/portal-prices', requireAuth, async (_request, response, next) => { try { response.json(await store.portalPrices() || {}); } catch (error) { next(error); } });
 app.put('/api/price-lists', requireAuth, async (request, response, next) => { try { response.json(await store.savePriceList(request.body)); } catch (error) { next(error); } });
 app.delete('/api/price-lists/:id', requireAuth, async (request, response, next) => { try { response.json(await store.deletePriceList(request.params.id)); } catch (error) { next(error); } });
 app.get('/api/remissions', requireAuth, async (_request, response, next) => { try { response.json(await store.listRemissions()); } catch (error) { next(error); } });
