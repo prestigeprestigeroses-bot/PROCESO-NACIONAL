@@ -6,6 +6,15 @@ const matrixGradeOrder = ['NACIONAL', 'NACIONAL GRANEL', 'BAJAS', 'BAJAS GRANEL'
 const priceUnit = grade => grade === 'EUCALIPTO' ? 'tallo' : grade === 'NACIONAL GRANEL' || grade === 'BAJAS GRANEL' ? 'tabaco' : 'ramo';
 const unit = (grade, quantity) => grade === 'EUCALIPTO' ? `${quantity} ${quantity === 1 ? 'tallo' : 'tallos'}` : `${quantity} ${quantity === 1 ? 'ramo' : 'ramos'}`;
 let myOrders = [], editingOrder = null;
+let priceFormDirty = false;
+function showAdminView(view) {
+  const selected = ['orders', 'inventory', 'prices', 'customers', 'export'].includes(view) ? view : 'orders';
+  document.querySelectorAll('[data-admin-view]').forEach(button => {
+    if (button.dataset.adminView === selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('[data-admin-panel]').forEach(panel => { panel.hidden = panel.dataset.adminPanel !== selected; });
+}
 const swatches = { ROJOS:'#bb2137',BLANCOS:'#ece9e2','ROSADOS CLAROS':'#f5b4ca','ROSADOS MEDIOS':'#e77aa4','ROSADOS FUERTES':'#ca4178',AMARILLOS:'#efc84d',MORADOS:'#80619b',NARANJAS:'#e88745',PEACH:'#f3a98e',ARENA:'#c4ac88',EUCALIPTO:'#3d8a60','COLORES SURTIDOS':'linear-gradient(135deg,#d74453,#f2cf55,#83bb9c,#9d7ac3)' };
 const colorTints = { ROJOS:'#ffe5e8',BLANCOS:'#f0efeb','ROSADOS CLAROS':'#ffe8f0','ROSADOS MEDIOS':'#ffd9e8','ROSADOS FUERTES':'#ffd2e4',AMARILLOS:'#fff0b5',MORADOS:'#eee1fa',NARANJAS:'#ffe2cb',PEACH:'#ffe8d9',ARENA:'#eee2d1',EUCALIPTO:'#e1f3e6','COLORES SURTIDOS':'#e8ebfa' };
 const rainbow = 'linear-gradient(135deg,#e74f59,#f3b64c,#e9db56,#74c993,#70b4e4,#a68bd1)';
@@ -355,7 +364,11 @@ async function loadAdmin() {
   prices = data.prices;
   automaticWhatsApp = data.automaticWhatsApp;
   $('whatsapp-state').textContent = automaticWhatsApp ? 'Cada pedido nuevo se aprueba al registrarse. Se solicita un aviso a tu WhatsApp y una confirmación al cliente.' : 'La confirmación automática no está configurada: ' + data.whatsappConfigurationIssues.join('; ');
-  $('prices-form').innerHTML = `<h3>Precios generales</h3>${gradeOrder.map(g => `<label>${gradeNames[g]} · COP / ${priceUnit(g)}<input name="${g}" type="number" min="1" step="1" value="${prices[g] || ''}" ${g === '40' ? 'placeholder="Configura para habilitar pedidos"' : 'required'}></label>`).join('')}<h3>Solo rojos</h3><p>Deja una casilla vacía para usar el precio general de esa categoría.</p>${gradeOrder.slice(0,4).map(g => `<label>Rojos · ${gradeNames[g]} · COP / ${priceUnit(g)}<input name="red:${g}" type="number" min="1" step="1" value="${prices.red?.[g] ?? ''}" placeholder="General: ${prices[g]}"></label>`).join('')}<button class="primary">Guardar precios</button>`;
+  if (!priceFormDirty && !$('prices-form').contains(document.activeElement)) {
+    const descriptions = { NACIONAL: 'Ramos bonchados de todos los colores.', BAJAS: 'Ramos de bajas bonchadas de todos los colores.', 'NACIONAL GRANEL': 'Nacional a granel. El precio se muestra por tabaco.', 'BAJAS GRANEL': 'Bajas a granel. El precio se muestra por tabaco.', '40': 'Ramos de Exportación 40 cm. Configura sus existencias en la sección Exportación.' };
+    const field = (grade, red = false) => `<label class="price-field"><strong>${red ? 'Rojos · ' : ''}${gradeNames[grade]}</strong><small>${red ? 'Solo cambia el precio de los rojos en esta categoría. Vacío = precio general.' : descriptions[grade]}</small><span>COP por ${priceUnit(grade)}</span><input name="${red ? `red:${grade}` : grade}" type="number" min="1" step="1" value="${red ? (prices.red?.[grade] ?? '') : (prices[grade] || '')}" ${red ? `placeholder="General: ${format(prices[grade])}"` : grade === '40' ? 'placeholder="Sin precio: no se puede pedir"' : 'required'}></label>`;
+    $('prices-form').innerHTML = `<div class="price-group"><h3>Precios generales</h3><p>Aplican a todos los colores, excepto cuando los rojos tienen un valor especial.</p><div class="price-group-grid">${gradeOrder.slice(0,4).map(grade => field(grade)).join('')}</div></div><div class="price-group price-group--red"><h3>Precios especiales para rojos</h3><p>Si una casilla queda vacía, los rojos usan el precio general de esa categoría.</p><div class="price-group-grid">${gradeOrder.slice(0,4).map(grade => field(grade,true)).join('')}</div></div><div class="price-group price-group--export"><h3>Exportación 40 cm</h3><p>Precio por ramo de exportación para todos los colores. La cantidad disponible se ajusta en «Exportación 40 cm» del menú.</p><div class="price-group-grid">${field('40')}</div></div><p class="price-exception"><strong>Excepción:</strong> el cliente PRESTIGE conserva COP 5.000 en Nacional bonchado. Los pedidos ya realizados mantienen el precio con el que se registraron.</p><button class="primary">Guardar todos los precios</button>`;
+  }
   $('pending-count').textContent = data.orders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status)).length;
   renderAdminOrders(data.orders);
   const target = new URLSearchParams(location.search).get('pedido');
@@ -378,7 +391,7 @@ async function loadExportStock() {
   picker.value = adminExportStock.some(row => row.color === previous) ? previous : adminExportStock[0]?.color || '';
   $('export-stock-available').value = adminExportStock.find(row => row.color === picker.value)?.available ?? '';
 }
-async function init() { const s = await api('/api/session'); role = s.role; catalogEvents?.close(); catalogEvents = null; if (role === 'customer') { show('customer'); $('greeting').textContent = `Hola, ${s.name} 👋`; await loadCatalog(); await loadMyOrders(); catalogEvents = new EventSource('/api/catalog/events'); catalogEvents.addEventListener('inventory', () => { if (!ordering) void loadCatalog().catch(() => {}); }); } else if (role === 'admin') { show('admin'); await loadAdmin(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } else show('login'); }
+async function init() { const s = await api('/api/session'); role = s.role; catalogEvents?.close(); catalogEvents = null; if (role === 'customer') { show('customer'); $('greeting').textContent = `Hola, ${s.name} 👋`; await loadCatalog(); await loadMyOrders(); catalogEvents = new EventSource('/api/catalog/events'); catalogEvents.addEventListener('inventory', () => { if (!ordering) void loadCatalog().catch(() => {}); }); } else if (role === 'admin') { priceFormDirty = false; show('admin'); showAdminView('orders'); await loadAdmin(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } else show('login'); }
 $('login-form').addEventListener('submit', async e => { e.preventDefault(); $('login-error').textContent=''; try { await api('/api/login', { method:'POST',body:JSON.stringify({ role:$('admin-mode').checked?'admin':'customer',phone:$('phone').value,password:$('password').value }) }); $('password').value=''; await init(); } catch (err) { $('login-error').textContent=err.message; } });
 $('logout').addEventListener('click', async () => { await api('/api/logout',{method:'POST'}); catalogEvents?.close(); catalogEvents = null; cart.clear(); role=null; show('login'); });
 $('catalog').addEventListener('click', e => { const open=e.target.closest('[data-quantity-open]'); if (open) { openQuantityDialog(open.dataset.color,open.dataset.grade); return; } const b=e.target.closest('button[data-action]'); if (!b) return; const key=cartKey(b.dataset.color,b.dataset.grade); setQuantity(b.dataset.color,b.dataset.grade,(cart.get(key)||0)+(b.dataset.action==='plus'?1:-1)); });
@@ -434,7 +447,9 @@ $('submit-order').addEventListener('click', async () => {
   finally { ordering = false; syncOrderState(false); }
 });
 $('close-order-success').addEventListener('click', () => $('order-success-dialog').close());
-$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
+$('prices-form').addEventListener('input', () => { priceFormDirty = true; });
+$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); priceFormDirty = false; $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
+$('admin').addEventListener('click', event => { const button = event.target.closest('[data-admin-view]'); if (button) showAdminView(button.dataset.adminView); });
 $('export-stock-color').addEventListener('change', event => { $('export-stock-available').value = adminExportStock.find(row => row.color === event.target.value)?.available ?? ''; });
 $('export-stock-form').addEventListener('submit', async event => {
   event.preventDefault();
