@@ -139,6 +139,18 @@ async function availability(connection = pool, excludeOrderId = null) {
   const { rows: reductions } = await connection.query('SELECT color,grade,bunches FROM portal_visible_reductions');
   return applyVisibleReduction(catalog, reductions, assortedColors);
 }
+async function attachRecurringPending(orders) {
+  const ids = orders.filter(order => order.status === 'APROBADO').map(order => Number(order.id));
+  if (!ids.length) return orders;
+  const { rows } = await pool.query("SELECT order_id,shortages FROM portal_recurring_runs WHERE order_id=ANY($1::bigint[]) AND status='PARCIAL'", [ids]);
+  const byOrder = new Map();
+  for (const row of rows) {
+    const id = Number(row.order_id);
+    if (!byOrder.has(id)) byOrder.set(id, []);
+    byOrder.get(id).push(...row.shortages.filter(item => Number(item.missing) > 0));
+  }
+  return orders.map(order => ({ ...order, pending_items: byOrder.get(Number(order.id)) || [] }));
+}
 function businessClock() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(part => [part.type, part.value]));
   return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
@@ -193,7 +205,7 @@ async function runRecurringRule(ruleId) {
     } else {
       plan = planRecurringOrder(await availability(connection), rule.items, assortedColors, currentPrices);
     }
-    let orderId = null;
+    let orderId = existing ? Number(existing.id) : null;
     if (plan.items.length) {
       if (existing) {
         orderId = Number(existing.id);
@@ -218,13 +230,13 @@ async function runRecurringRule(ruleId) {
     await connection.query('INSERT INTO portal_recurring_runs(rule_id,pickup_date,order_id,shortages,status) VALUES($1,$2,$3,$4,$5)', [ruleId, date, orderId, JSON.stringify(plan.shortages), status]);
     await connection.query("UPDATE portal_recurring_rules SET last_error='',updated_at=NOW() WHERE id=$1", [ruleId]);
     await connection.query('COMMIT');
-    result = { ruleId, customer: rule.name, date, orderId, status, shortages: plan.shortages };
+    result = { ruleId, customer: rule.name, date, orderId, status, shortages: plan.shortages, added: plan.items.length > 0 };
   } catch (error) {
     await connection.query('ROLLBACK').catch(() => {});
     await pool.query('UPDATE portal_recurring_rules SET last_error=$1,updated_at=NOW() WHERE id=$2', [String(error.message).slice(0, 300), ruleId]).catch(() => {});
     throw error;
   } finally { connection.release(); }
-  if (result?.orderId) { broadcastCatalogChanged(); void processWhatsAppQueue(); void processCustomerWhatsAppQueue(); }
+  if (result?.added) { broadcastCatalogChanged(); void processWhatsAppQueue(); void processCustomerWhatsAppQueue(); }
   if (result?.shortages.length && whatsapp.config()) {
     const missing = result.shortages.map(item => `${item.color} · ${item.grade}: faltaron ${item.missing}`).join('; ');
     void whatsapp.sendText(whatsapp.adminPhone, `Pedido fijo de ${result.customer} para ${result.date}${result.orderId ? ` (#${result.orderId})` : ''}: ${missing}. Revisa el portal.`).catch(error => console.error('Aviso de faltantes del pedido fijo:', error.message));
@@ -239,12 +251,12 @@ async function replenishRecurringRun(ruleId) {
     await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
     const rule = (await connection.query('SELECT r.*,c.name,c.active AS customer_active FROM portal_recurring_rules r JOIN portal_customers c ON c.id=r.customer_id WHERE r.id=$1 FOR UPDATE OF r', [ruleId])).rows[0];
     if (!rule?.active || !rule.customer_active) { await connection.query('COMMIT'); return; }
-    const run = (await connection.query("SELECT id,pickup_date::text AS pickup_date,order_id,shortages,status FROM portal_recurring_runs WHERE rule_id=$1 AND status IN ('PARCIAL','SIN_EXISTENCIAS') ORDER BY pickup_date DESC LIMIT 1 FOR UPDATE", [ruleId])).rows[0];
+    const run = (await connection.query("SELECT id,pickup_date::text AS pickup_date,order_id,shortages,status,created_at FROM portal_recurring_runs WHERE rule_id=$1 AND status IN ('PARCIAL','SIN_EXISTENCIAS') ORDER BY pickup_date DESC LIMIT 1 FOR UPDATE", [ruleId])).rows[0];
     if (!run) { await connection.query('COMMIT'); return; }
     const activeProducts = new Map(rule.items.map(item => [`${item.color}|${item.grade}`, Number(item.bunches)]));
     let shortages = run.shortages.filter(item => activeProducts.get(`${item.color}|${item.grade}`) === Number(item.requested));
     if (run.order_id) {
-      const edits = await connection.query("SELECT added_items FROM portal_order_amendments WHERE order_id=$1 AND added_notes='Cantidades modificadas por el cliente'", [run.order_id]);
+      const edits = await connection.query("SELECT added_items FROM portal_order_amendments WHERE order_id=$1 AND created_at >= $2 AND added_notes='Cantidades modificadas por el cliente'", [run.order_id, run.created_at]);
       shortages = removeChangedShortages(shortages, edits.rows.flatMap(row => row.added_items));
     }
     if (shortages.length !== run.shortages.length) {
@@ -264,6 +276,17 @@ async function replenishRecurringRun(ruleId) {
       }
     } else {
       existing = (await connection.query("SELECT id,status,total,revision,modifications_locked FROM portal_orders WHERE customer_id=$1 AND pickup_date=$2::date AND status='APROBADO' ORDER BY id LIMIT 1 FOR UPDATE", [rule.customer_id, run.pickup_date])).rows[0];
+    }
+    if (existing && !run.order_id) {
+      await connection.query("UPDATE portal_recurring_runs SET order_id=$1,status='PARCIAL' WHERE id=$2", [existing.id, run.id]);
+      run.order_id = existing.id;
+      const edits = await connection.query("SELECT added_items FROM portal_order_amendments WHERE order_id=$1 AND created_at >= $2 AND added_notes='Cantidades modificadas por el cliente'", [run.order_id, run.created_at]);
+      const currentShortages = removeChangedShortages(run.shortages, edits.rows.flatMap(row => row.added_items));
+      if (currentShortages.length !== run.shortages.length) {
+        await connection.query('UPDATE portal_recurring_runs SET shortages=$1,status=$2 WHERE id=$3', [JSON.stringify(currentShortages), currentShortages.length ? 'PARCIAL' : 'COMPLETO', run.id]);
+        run.shortages = currentShortages;
+      }
+      if (!run.shortages.length) { await connection.query('COMMIT'); return; }
     }
     if (existing?.modifications_locked) { await connection.query('COMMIT'); return; }
     const requested = run.shortages.map(item => ({ color: item.color, grade: item.grade, bunches: Number(item.missing), price: item.price }));
@@ -522,7 +545,7 @@ app.get('/api/catalog/events', auth('customer'), (req, res) => {
   const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 25000);
   req.on('close', () => { clearInterval(heartbeat); catalogListeners.delete(res); });
 });
-app.get('/api/my-orders', auth('customer'), async (req, res) => { try { const { rows } = await pool.query(`SELECT o.*,COALESCE(json_agg(json_build_object('id',i.id,'color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal,'price_per_bunch',i.price_per_bunch) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o LEFT JOIN portal_order_items i ON i.order_id=o.id WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.id DESC`, [req.session.id]); res.json(rows); } catch (e) { fail(res, e, 500); } });
+app.get('/api/my-orders', auth('customer'), async (req, res) => { try { const { rows } = await pool.query(`SELECT o.*,COALESCE(json_agg(json_build_object('id',i.id,'color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal,'price_per_bunch',i.price_per_bunch) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o LEFT JOIN portal_order_items i ON i.order_id=o.id WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.id DESC`, [req.session.id]); res.json(await attachRecurringPending(rows)); } catch (e) { fail(res, e, 500); } });
 app.post('/api/my-orders/:id/cancel', auth('customer'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Pedido no válido.' });
@@ -671,7 +694,7 @@ app.get('/api/admin', auth('admin'), async (_req, res) => {
       pool.query(`SELECT o.*,c.name,c.phone,(SELECT n.status FROM portal_whatsapp_notifications n WHERE n.order_id=o.id) AS whatsapp_status,(SELECT n.last_error FROM portal_whatsapp_notifications n WHERE n.order_id=o.id) AS whatsapp_error,(SELECT n.status FROM portal_customer_notifications n WHERE n.order_id=o.id) AS customer_whatsapp_status,(SELECT n.last_error FROM portal_customer_notifications n WHERE n.order_id=o.id) AS customer_whatsapp_error,COALESCE(json_agg(json_build_object('color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal)) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o JOIN portal_customers c ON c.id=o.customer_id LEFT JOIN portal_order_items i ON i.order_id=o.id GROUP BY o.id,c.id ORDER BY o.id DESC`),
       pool.query('SELECT c.id,c.name,c.phone,c.login_identifier,c.active,(SELECT COUNT(*)::int FROM portal_orders o WHERE o.customer_id=c.id) AS order_count FROM portal_customers c ORDER BY c.name'), prices()
     ]);
-    res.json({ orders: orders.rows, customers: customers.rows, prices: p, automaticWhatsApp: Boolean(whatsapp.customerConfig()), automaticApproval: Boolean(whatsapp.customerConfig()), whatsappConfigurationIssues: whatsapp.customerConfigurationIssues(), approvalConfigurationIssues: whatsapp.approvalConfigurationIssues() });
+    res.json({ orders: await attachRecurringPending(orders.rows), customers: customers.rows, prices: p, automaticWhatsApp: Boolean(whatsapp.customerConfig()), automaticApproval: Boolean(whatsapp.customerConfig()), whatsappConfigurationIssues: whatsapp.customerConfigurationIssues(), approvalConfigurationIssues: whatsapp.approvalConfigurationIssues() });
   } catch (e) { fail(res, e, 500); }
 });
 app.get('/api/admin/recurring', auth('admin'), async (_req, res) => {

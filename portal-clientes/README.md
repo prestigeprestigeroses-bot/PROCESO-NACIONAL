@@ -95,6 +95,8 @@ El precio de cada cantidad se guarda al crearla. Si falta flor, se aparta solo l
 
 Si se retira un producto de la programación o el cliente cambia su cantidad en el pedido, se cancela el faltante automático de ese producto para esa fecha. Los demás faltantes continúan buscando flor. La próxima fecha usa la programación actualizada.
 
+Varias programaciones del mismo cliente para la misma fecha se vinculan al mismo pedido aprobado. Los productos sin existencias aparecen en ese pedido, tanto al administrador como al cliente, como **pendientes de disponibilidad**. No se cobran ni se reservan hasta que entren al inventario; entonces se suman al mismo pedido y se actualiza el total.
+
 ## Límites actuales
 
 - Sin cuenta de WhatsApp Business Platform, número remitente, plantilla de aviso al administrador, plantilla de confirmación al cliente y dirección pública HTTPS, no se pueden registrar pedidos nuevos. Los botones y el webhook solo se usan con avisos pendientes anteriores.

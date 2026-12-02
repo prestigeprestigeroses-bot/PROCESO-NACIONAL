@@ -248,12 +248,18 @@ function orderHtml(order, admin) {
     ? `<summary class="order-top"><span class="order-title-block"><strong class="order-title">${title}</strong><small>${subtitle}</small></span><span class="pill ${status}">${esc(statusLabel)}</span></summary>`
     : `<div class="order-top"><div><h3>${title}</h3><p>${subtitle}</p></div><span class="pill ${status}">${esc(statusLabel)}</span></div>`;
   const products = orderProductsHtml(order.items);
+  const pending = new Map();
+  for (const item of order.pending_items || []) if (Number(item.missing) > 0) {
+    const key = `${item.color}|${item.grade}`;
+    pending.set(key, (pending.get(key) || 0) + Number(item.missing));
+  }
+  const pendingHtml = pending.size ? `<div class="order-pending"><strong>Pendientes de disponibilidad · ${[...pending.values()].reduce((sum, value) => sum + value, 0)} ramos</strong><p>Estos ramos aún no están reservados ni incluidos en el valor total.</p><ul>${[...pending].map(([key, quantity]) => { const [color, grade] = key.split('|'); return `<li>${esc(color)} · ${esc(gradeNames[grade] || grade)}: <strong>${quantity} ramos</strong></li>`; }).join('')}</ul></div>` : '';
   const pickup = order.pickup_date ? `<p class="pickup-summary">Recogida: ${esc(String(order.pickup_date).slice(0,10))} · ${String(order.pickup_hour).padStart(2,'0')}:00</p>` : '';
   const price = `<p class="order-price"><strong>Valor total: ${format(order.total)}</strong>${order.notes ? ` · ${esc(order.notes)}` : ''}</p>`;
   const whatsapp = admin && order.whatsapp_status ? `<p class="notice-status">Aviso WhatsApp: ${order.whatsapp_status === 'SOLICITADO' ? 'aceptado por Meta' : order.whatsapp_status === 'ERROR' ? 'falló; se reintentará' : order.whatsapp_status === 'CANCELADO' ? 'cancelado' : automaticWhatsApp ? 'en proceso' : 'pendiente de configurar'}${order.whatsapp_status === 'ERROR' && order.whatsapp_error ? `<br><strong>${esc(order.whatsapp_error)}</strong>` : ''}</p>` : '';
   const rejection = order.rejection_reason ? `<p>Motivo: ${esc(order.rejection_reason)}</p>` : '';
   const actions = admin ? `<div class="order-actions">${order.status === 'PENDIENTE' ? `<button class="primary" data-decision="APROBADO" data-id="${order.id}">Aprobar pedido</button><button class="danger" data-decision="RECHAZADO" data-id="${order.id}">Rechazar</button>` : ''}${active ? `<button class="secondary" data-cancel-order="${order.id}">Cancelar pedido</button>` : ''}<button class="danger" data-delete-order="${order.id}">Eliminar pedido</button></div>` : active && !order.modifications_locked ? `<div class="order-actions">${order.status === 'APROBADO' ? `<button class="primary" type="button" data-edit-order="${order.id}">Modificar pedido</button>` : ''}<button class="danger" data-customer-cancel-order="${order.id}">Cancelar pedido</button></div>` : '';
-  return `${opening}${header}<div class="order-card-content">${products}${pickup}${price}${whatsapp}${rejection}${actions}</div>${finished ? '</details>' : '</article>'}`;
+  return `${opening}${header}<div class="order-card-content">${products}${pendingHtml}${pickup}${price}${whatsapp}${rejection}${actions}</div>${finished ? '</details>' : '</article>'}`;
 }
 function updateEditOrderSummary() {
   if (!editingOrder) return;
