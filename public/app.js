@@ -395,12 +395,27 @@ function statusMeta(status) {
   return { label: 'Finalizada', button: 'Ver / Imprimir', action: 'view', kind: 'done' };
 }
 
+function groupedRemissionLines() {
+  const groups = new Map();
+  for (const line of state.lines) {
+    const key = `${clientKey(line.variety)}|${line.gradeCm}|${Boolean(line.isDonation)}`;
+    if (!groups.has(key)) groups.set(key, { variety: line.variety, gradeCm: line.gradeCm, type: line.type, isDonation: line.isDonation, bunches: 0, stems: 0, subtotal: 0, keys: [] });
+    const group = groups.get(key);
+    group.bunches += Number(line.bunches || 0);
+    group.stems += Number(line.stems || 0);
+    group.subtotal += Number(line.subtotal || 0);
+    group.keys.push(line.key);
+  }
+  return [...groups.values()];
+}
+
 function renderLines() {
-  $('#remission-lines').innerHTML = state.lines.map(line => `<div class="line-item line-item--complete${line.isDonation ? ' line-item--donation' : ''}"><strong>${escapeHtml(line.variety)}${line.isDonation ? ' · DONACIÓN' : ''}</strong><span>${line.type === 'eucalyptus' ? 'Hoja · precio por tallo' : line.type === 'export' ? `Exportación · ${escapeHtml(line.gradeCm)} cm` : `${escapeHtml(line.gradeCm)} · ${inventoryDate(line.date)}`}</span><span>${line.type === 'eucalyptus' ? '—' : bunchLabel(line.bunches)}</span><span>${number(line.stems)} tallos</span><b>${line.isDonation ? 'GRATIS' : money(line.subtotal)}</b><button type="button" class="remove-line" data-remove-line="${escapeHtml(line.key)}" aria-label="Quitar ${escapeHtml(line.variety)}">×</button></div>`).join('');
+  const groups = groupedRemissionLines();
+  $('#remission-lines').innerHTML = groups.map((group, index) => `<div class="line-item line-item--complete${group.isDonation ? ' line-item--donation' : ''}"><strong>${escapeHtml(group.variety)}${group.isDonation ? ' · DONACIÓN' : ''}</strong><span>${group.type === 'eucalyptus' ? 'Hoja · precio por tallo' : group.type === 'export' ? `Exportación · ${escapeHtml(group.gradeCm)} cm` : escapeHtml(group.gradeCm)}${group.keys.length > 1 ? ` · ${group.keys.length} lotes` : ''}</span><span>${group.type === 'eucalyptus' ? '—' : bunchLabel(group.bunches)}</span><span>${number(group.stems)} tallos</span><b>${group.isDonation ? 'GRATIS' : money(group.subtotal)}</b><button type="button" class="remove-line" data-remove-line-group="${index}" aria-label="Quitar ${escapeHtml(group.variety)} · ${escapeHtml(group.gradeCm)}">×</button></div>`).join('');
   const bunches = state.lines.reduce((sum, row) => sum + row.bunches, 0);
   const stems = state.lines.reduce((sum, row) => sum + row.stems, 0);
   const total = state.lines.reduce((sum, row) => sum + row.subtotal, 0);
-  $('#summary-count').textContent = `${state.lines.length} ${state.lines.length === 1 ? 'variedad' : 'variedades'}`;
+  $('#summary-count').textContent = `${groups.length} ${groups.length === 1 ? 'producto' : 'productos'}`;
   $('#summary-bunches').textContent = number(bunches);
   $('#summary-stems').textContent = number(stems);
   $('#summary-total').textContent = money(total);
@@ -966,7 +981,7 @@ document.addEventListener('click', async event => {
   const cancelTransferButton = event.target.closest('[data-cancel-transfer]');
   const cancelWasteButton = event.target.closest('[data-cancel-waste]');
   const cancelAdjustmentButton = event.target.closest('[data-cancel-adjustment]');
-  const removeButton = event.target.closest('[data-remove-line]');
+  const removeButton = event.target.closest('[data-remove-line-group]');
   const removePriceDraft = event.target.closest('[data-remove-price-draft]');
   const editPriceClient = event.target.closest('[data-edit-price-client]');
   const deletePriceClient = event.target.closest('[data-delete-price-client]');
@@ -1011,7 +1026,17 @@ document.addEventListener('click', async event => {
       toast('Ajuste anulado. El inventario se actualizó.');
     } catch (requestError) { toast(requestError.message); cancelAdjustmentButton.disabled = false; }
   }
-  if (removeButton) { state.lines = state.lines.filter(row => row.key !== removeButton.dataset.removeLine); $('#remission-error').textContent = ''; renderLines(); }
+  if (removeButton) {
+    const group = groupedRemissionLines()[Number(removeButton.dataset.removeLineGroup)];
+    const quantity = group?.type === 'eucalyptus' ? `${group.stems} tallos` : `${group?.bunches} ramos`;
+    if (group && (group.keys.length === 1 || window.confirm(`¿Quitar todos los ${quantity} de ${group.variety} · ${group.gradeCm} de esta remisión?`))) {
+      const keys = new Set(group.keys);
+      state.lines = state.lines.filter(row => !keys.has(row.key));
+      $('#remission-error').textContent = '';
+      renderVarietyOptions();
+      renderLines();
+    }
+  }
   if (removePriceDraft) { state.priceDrafts.splice(Number(removePriceDraft.dataset.removePriceDraft), 1); renderPriceEntry(); }
   if (varietyPickerToggle) {
     const picker = $('#line-variety-picker');
