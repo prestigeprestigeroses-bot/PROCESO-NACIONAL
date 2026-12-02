@@ -87,6 +87,12 @@ El webhook de Meta solo hace falta para los botones de avisos pendientes antiguo
 
 El portal sirve sin inicio de sesión `/privacidad.html`, `/condiciones.html` y `/eliminacion-datos.html`. Con el dominio público `https://ventasp.up.railway.app`, las direcciones completas son `https://ventasp.up.railway.app/privacidad.html`, `https://ventasp.up.railway.app/condiciones.html` y `https://ventasp.up.railway.app/eliminacion-datos.html`. El correo de contacto publicado en estas páginas es `prestigep535@gmail.com`. Revise que el texto refleje las prácticas reales del negocio antes de publicar la app y mantenga actualizadas estas páginas cuando cambien los procesos.
 
+## Pedidos fijos
+
+En el administrador, abra **Pedidos fijos**, seleccione el cliente, los días de recogida, la hora y los productos. Al guardar se crea de inmediato el pedido de la próxima fecha programada y se aparta su flor en la disponibilidad del portal hasta que el pedido sea despachado o cancelado. El inventario real de Nacional no cambia por esta reserva. Cada nueva fecha se procesa automáticamente después de que pasa la fecha anterior; el servidor revisa las programaciones cada 30 segundos. Si ya existe un pedido aprobado del mismo cliente para esa fecha, las cantidades se agregan a ese pedido.
+
+El precio de cada cantidad se guarda al crearla. Si falta flor, se aparta solo lo disponible y se muestra el faltante en rojo en **Pedidos fijos**. Si no hay ninguna unidad disponible, no se crea un pedido vacío. Pausar o eliminar la programación evita pedidos futuros, pero conserva los pedidos ya creados y sus reservas. Al editar una programación, los pedidos existentes no cambian.
+
 ## Límites actuales
 
 - Sin cuenta de WhatsApp Business Platform, número remitente, plantilla de aviso al administrador, plantilla de confirmación al cliente y dirección pública HTTPS, no se pueden registrar pedidos nuevos. Los botones y el webhook solo se usan con avisos pendientes anteriores.

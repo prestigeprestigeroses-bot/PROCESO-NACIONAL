@@ -8,7 +8,7 @@ const unit = (grade, quantity) => grade === 'EUCALIPTO' ? `${quantity} ${quantit
 let myOrders = [], editingOrder = null;
 let priceFormDirty = false;
 function showAdminView(view) {
-  const selected = ['orders', 'inventory', 'prices', 'customers', 'export'].includes(view) ? view : 'orders';
+  const selected = ['orders', 'recurring', 'inventory', 'prices', 'customers', 'export'].includes(view) ? view : 'orders';
   document.querySelectorAll('[data-admin-view]').forEach(button => {
     if (button.dataset.adminView === selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -40,7 +40,7 @@ function updatePickupHours() {
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
 $('pickup-date').addEventListener('click', event => { try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); } });
-let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', adminCustomers = [], adminInventory = [], adminExportStock = [], catalogEvents = null, ordering = false;
+let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', adminCustomers = [], adminInventory = [], adminExportStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
 updatePickupHours();
 async function api(url, options = {}) { const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const body = await res.json(); if (!res.ok) { const error = new Error(body.error || 'No se pudo completar la solicitud.'); error.status = res.status; throw error; } return body; }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -289,6 +289,39 @@ function renderCustomers(customers) {
   $('customer-count').textContent = customers.length;
   $('admin-customers').innerHTML = customers.map(customer => `<div class="customer-row"><div><strong>${esc(customer.name)}</strong><span>${customer.login_identifier ? `Usuario: ${esc(customer.login_identifier)} · ` : ''}WhatsApp: ${esc(customer.phone)} · ${customer.active ? 'Activo' : 'Inactivo'}</span></div><div class="customer-actions"><button class="secondary" type="button" data-edit-customer="${customer.id}">Editar</button><button class="danger" type="button" data-delete-customer="${customer.id}">Eliminar</button></div></div>`).join('') || '<p class="catalog-hint">Todavía no hay clientes registrados.</p>';
 }
+const weekdayNames = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+function renderRecurringDraft() {
+  $('recurring-draft').innerHTML = recurringDraft.map((item, index) => `<div class="recurring-item"><span>${esc(item.color)} · ${esc(gradeNames[item.grade] || item.grade)}</span><strong>${item.bunches} ramos</strong><button class="danger" type="button" data-remove-recurring-item="${index}" aria-label="Quitar ${esc(item.color)}">Quitar</button></div>`).join('') || '<p>Agrega al menos un producto.</p>';
+}
+function resetRecurringForm() {
+  $('recurring-form').reset();
+  $('recurring-form').elements.ruleId.value = '';
+  $('recurring-hour').value = '8';
+  recurringDraft = [];
+  renderRecurringDraft();
+  $('recurring-message').textContent = '';
+  $('recurring-form').querySelector('[type="submit"]').textContent = 'Guardar programación';
+}
+function renderRecurringRules() {
+  const alerts = recurringRules.filter(rule => rule.active && (rule.last_error || ['PARCIAL', 'SIN_EXISTENCIAS'].includes(rule.last_status)));
+  $('recurring-alert-count').hidden = !alerts.length;
+  $('recurring-alert-count').textContent = alerts.length;
+  $('recurring-rules').innerHTML = recurringRules.map(rule => {
+    const days = rule.weekdays.map(day => weekdayNames[Number(day)]).join(', ');
+    const products = rule.items.map(item => `${item.color} · ${gradeNames[item.grade] || item.grade}: ${item.bunches}`).join('; ');
+    const missing = (rule.shortages || []).map(item => `${item.color} · ${gradeNames[item.grade] || item.grade}: faltaron ${item.missing}`).join('; ');
+    const latest = rule.last_pickup_date ? `Última fecha creada: ${rule.last_pickup_date}${rule.order_id ? ` · Pedido #${rule.order_id}` : ''}` : 'La próxima fecha se creará al guardar.';
+    return `<article class="recurring-rule${missing || rule.last_error ? ' recurring-rule--alert' : ''}"><div><strong>${esc(rule.name)}</strong><span>${esc(days)} · ${String(rule.pickup_hour).padStart(2,'0')}:00 · ${rule.active ? 'Activa' : 'Pausada'}</span><p>${esc(products)}</p><small>${esc(latest)}</small>${missing ? `<p class="recurring-warning">Pedido incompleto: ${esc(missing)}.</p>` : ''}${rule.last_error ? `<p class="recurring-warning">No se pudo crear: ${esc(rule.last_error)}</p>` : ''}</div><div class="recurring-rule-actions"><button class="secondary" type="button" data-edit-recurring="${rule.id}">Editar</button><button class="secondary" type="button" data-toggle-recurring="${rule.id}">${rule.active ? 'Pausar' : 'Reactivar'}</button><button class="danger" type="button" data-delete-recurring="${rule.id}">Eliminar</button></div></article>`;
+  }).join('') || '<p>Aún no hay pedidos fijos programados.</p>';
+}
+async function loadRecurringRules() {
+  recurringRules = await api('/api/admin/recurring');
+  const select = $('recurring-customer');
+  const selected = select.value;
+  select.replaceChildren(new Option('Selecciona un cliente', ''), ...adminCustomers.filter(row => row.active).map(row => new Option(row.name, row.id)));
+  if (selected) select.value = selected;
+  renderRecurringRules();
+}
 function renderAdminInventory() {
   const container = $('admin-inventory');
   const openCells = new Set([...container.querySelectorAll('details[open]')].map(details => details.dataset.cell));
@@ -377,6 +410,7 @@ async function loadAdmin() {
   if (lastOrderId !== null && newestId > lastOrderId) { toast('Llegó un pedido nuevo.'); if (Notification.permission === 'granted') new Notification('Prestige Roses', { body: 'Llegó un pedido nuevo aprobado automáticamente.' }); }
   lastOrderId = newestId;
   renderCustomers(data.customers);
+  await loadRecurringRules().catch(error => { $('recurring-message').textContent = `No se pudieron cargar las programaciones: ${error.message}`; });
   await loadExportStock().catch(error => { $('export-stock-message').textContent = `No se pudieron cargar las existencias: ${error.message}`; });
   await loadAdminInventory().catch(error => { $('inventory-summary').textContent = `No se pudo cargar el inventario: ${error.message}`; });
 }
@@ -450,6 +484,70 @@ $('close-order-success').addEventListener('click', () => $('order-success-dialog
 $('prices-form').addEventListener('input', () => { priceFormDirty = true; });
 $('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); priceFormDirty = false; $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
 $('admin').addEventListener('click', event => { const button = event.target.closest('[data-admin-view]'); if (button) showAdminView(button.dataset.adminView); });
+for (const color of Object.keys(swatches).filter(value => value !== 'EUCALIPTO')) $('recurring-color').add(new Option(color, color));
+for (const grade of gradeOrder) $('recurring-grade').add(new Option(gradeNames[grade] || grade, grade));
+for (let hour = 6; hour <= 14; hour += 1) $('recurring-hour').add(new Option(`${hour > 12 ? hour - 12 : hour}:00 ${hour < 12 ? 'a. m.' : 'p. m.'}`, String(hour)));
+resetRecurringForm();
+$('recurring-add-item').addEventListener('click', () => {
+  const color = $('recurring-color').value, grade = $('recurring-grade').value, bunches = Number($('recurring-quantity').value);
+  if (!color || !grade || !Number.isSafeInteger(bunches) || bunches < 1 || bunches > 10000) return toast('Selecciona color, categoría y cantidad válida.');
+  if (recurringDraft.some(item => item.color === color && item.grade === grade)) return toast('Ese color y categoría ya están agregados.');
+  recurringDraft.push({ color, grade, bunches });
+  renderRecurringDraft();
+  $('recurring-quantity').value = '1';
+});
+$('recurring-draft').addEventListener('click', event => {
+  const button = event.target.closest('[data-remove-recurring-item]');
+  if (!button) return;
+  recurringDraft.splice(Number(button.dataset.removeRecurringItem), 1);
+  renderRecurringDraft();
+});
+$('recurring-clear').addEventListener('click', resetRecurringForm);
+$('recurring-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('[type="submit"]'), message = $('recurring-message');
+  const ruleId = form.elements.ruleId.value;
+  const body = { customerId: Number(form.elements.customerId.value), weekdays: [...form.querySelectorAll('[name="weekdays"]:checked')].map(input => Number(input.value)), pickupHour: Number(form.elements.pickupHour.value), items: recurringDraft };
+  if (!body.weekdays.length || !body.items.length) return message.textContent = 'Elige un día y agrega al menos un producto.';
+  button.disabled = true;
+  message.textContent = '';
+  try {
+    const result = await api(ruleId ? `/api/admin/recurring/${ruleId}` : '/api/admin/recurring', { method: ruleId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    resetRecurringForm();
+    await loadRecurringRules();
+    message.textContent = result.warning ? `Programación guardada. No se pudo crear el primer pedido: ${result.warning}` : ruleId ? 'Programación actualizada. El pedido ya creado conserva sus cantidades y precios.' : result.run?.status === 'PARCIAL' ? `Pedido #${result.run.orderId} creado para ${result.run.date} con lo disponible. Revisa el faltante resaltado abajo.` : result.run?.status === 'SIN_EXISTENCIAS' ? `No había flor disponible para ${result.run.date}. Revisa el faltante resaltado abajo.` : result.run?.orderId ? `Pedido #${result.run.orderId} creado y reservado para ${result.run.date}.` : 'Programación guardada.';
+  } catch (error) { message.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('recurring-rules').addEventListener('click', async event => {
+  const button = event.target.closest('[data-edit-recurring],[data-toggle-recurring],[data-delete-recurring]');
+  if (!button) return;
+  const id = Number(button.dataset.editRecurring || button.dataset.toggleRecurring || button.dataset.deleteRecurring);
+  const rule = recurringRules.find(row => Number(row.id) === id);
+  if (!rule) return;
+  if (button.dataset.editRecurring) {
+    const form = $('recurring-form');
+    form.elements.ruleId.value = String(id);
+    form.elements.customerId.value = String(rule.customer_id);
+    form.elements.pickupHour.value = String(rule.pickup_hour);
+    form.querySelectorAll('[name="weekdays"]').forEach(input => { input.checked = rule.weekdays.includes(Number(input.value)); });
+    recurringDraft = rule.items.map(item => ({ color: item.color, grade: item.grade, bunches: Number(item.bunches) }));
+    renderRecurringDraft();
+    form.querySelector('[type="submit"]').textContent = 'Guardar cambios';
+    $('recurring-message').textContent = 'Los cambios se aplicarán a las siguientes fechas. El pedido ya creado no cambia.';
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  if (button.dataset.deleteRecurring && !confirm(`¿Eliminar la programación de ${rule.name}? Los pedidos ya creados se conservarán.`)) return;
+  button.disabled = true;
+  try {
+    if (button.dataset.deleteRecurring) await api(`/api/admin/recurring/${id}`, { method: 'DELETE' });
+    else await api(`/api/admin/recurring/${id}/active`, { method: 'POST', body: JSON.stringify({ active: !rule.active }) });
+    if (String($('recurring-form').elements.ruleId.value) === String(id)) resetRecurringForm();
+    await loadRecurringRules();
+    toast(button.dataset.deleteRecurring ? 'Programación eliminada. Los pedidos existentes se conservaron.' : rule.active ? 'Programación pausada.' : 'Programación reactivada.');
+  } catch (error) { toast(error.message); button.disabled = false; }
+});
 $('export-stock-color').addEventListener('change', event => { $('export-stock-available').value = adminExportStock.find(row => row.color === event.target.value)?.available ?? ''; });
 $('export-stock-form').addEventListener('submit', async event => {
   event.preventDefault();
