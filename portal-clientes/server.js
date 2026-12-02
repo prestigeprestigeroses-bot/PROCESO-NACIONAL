@@ -14,7 +14,7 @@ const { applyVisibleReduction, planVisibleReduction } = require('./visible-stock
 const { buildInventoryOverview } = require('./inventory-overview');
 const { colorGroups, colorOf } = require('./colors');
 const { roseGrades, exportGrade, priceForColor } = require('./pricing');
-const { nextPickupDate, planRecurringOrder } = require('./recurring-orders');
+const { nextPickupDate, planRecurringOrder, retainUnchangedShortages, removeChangedShortages } = require('./recurring-orders');
 const whatsapp = require('./whatsapp');
 
 if (!process.env.DATABASE_URL) throw new Error('Configure DATABASE_URL en las variables del servicio o en portal-clientes/.env');
@@ -240,8 +240,20 @@ async function replenishRecurringRun(ruleId) {
     const rule = (await connection.query('SELECT r.*,c.name,c.active AS customer_active FROM portal_recurring_rules r JOIN portal_customers c ON c.id=r.customer_id WHERE r.id=$1 FOR UPDATE OF r', [ruleId])).rows[0];
     if (!rule?.active || !rule.customer_active) { await connection.query('COMMIT'); return; }
     const run = (await connection.query("SELECT id,pickup_date::text AS pickup_date,order_id,shortages,status FROM portal_recurring_runs WHERE rule_id=$1 AND status IN ('PARCIAL','SIN_EXISTENCIAS') ORDER BY pickup_date DESC LIMIT 1 FOR UPDATE", [ruleId])).rows[0];
+    if (!run) { await connection.query('COMMIT'); return; }
+    const activeProducts = new Map(rule.items.map(item => [`${item.color}|${item.grade}`, Number(item.bunches)]));
+    let shortages = run.shortages.filter(item => activeProducts.get(`${item.color}|${item.grade}`) === Number(item.requested));
+    if (run.order_id) {
+      const edits = await connection.query("SELECT added_items FROM portal_order_amendments WHERE order_id=$1 AND added_notes='Cantidades modificadas por el cliente'", [run.order_id]);
+      shortages = removeChangedShortages(shortages, edits.rows.flatMap(row => row.added_items));
+    }
+    if (shortages.length !== run.shortages.length) {
+      await connection.query('UPDATE portal_recurring_runs SET shortages=$1,status=$2 WHERE id=$3', [JSON.stringify(shortages), shortages.length ? 'PARCIAL' : run.order_id ? 'COMPLETO' : 'CERRADO', run.id]);
+      run.shortages = shortages;
+    }
+    if (!shortages.length) { await connection.query('COMMIT'); return; }
     const clock = businessClock();
-    if (!run || run.pickup_date < clock.date || (run.pickup_date === clock.date && clock.hour >= Number(rule.pickup_hour))) { await connection.query('COMMIT'); return; }
+    if (run.pickup_date < clock.date || (run.pickup_date === clock.date && clock.hour >= Number(rule.pickup_hour))) { await connection.query('COMMIT'); return; }
     let existing = null;
     if (run.order_id) {
       existing = (await connection.query('SELECT id,status,total,revision,modifications_locked FROM portal_orders WHERE id=$1 FOR UPDATE', [run.order_id])).rows[0];
@@ -277,11 +289,11 @@ async function replenishRecurringRun(ruleId) {
       for (const table of ['portal_whatsapp_notifications', 'portal_customer_notifications']) await connection.query(`INSERT INTO ${table}(order_id,order_revision) VALUES($1,1) ON CONFLICT (order_id) DO NOTHING`, [orderId]);
     }
     for (const item of plan.allocations) await connection.query('INSERT INTO portal_inventory_reservations(order_id,color,grade,bunches) VALUES($1,$2,$3,$4)', [orderId, item.color, item.grade, item.bunches]);
-    const shortages = run.shortages.map(shortage => {
+    const remainingShortages = run.shortages.map(shortage => {
       const added = plan.items.find(item => item.color === shortage.color && item.grade === shortage.grade)?.bunches || 0;
       return { ...shortage, reserved: Number(shortage.reserved || 0) + added, missing: Number(shortage.missing) - added };
     }).filter(shortage => shortage.missing > 0);
-    await connection.query('UPDATE portal_recurring_runs SET order_id=$1,shortages=$2,status=$3 WHERE id=$4', [orderId, JSON.stringify(shortages), shortages.length ? 'PARCIAL' : 'COMPLETO', run.id]);
+    await connection.query('UPDATE portal_recurring_runs SET order_id=$1,shortages=$2,status=$3 WHERE id=$4', [orderId, JSON.stringify(remainingShortages), remainingShortages.length ? 'PARCIAL' : 'COMPLETO', run.id]);
     await connection.query('COMMIT');
     changed = true;
   } catch (error) { await connection.query('ROLLBACK').catch(() => {}); throw error; }
@@ -566,6 +578,11 @@ app.put('/api/my-orders/:id', auth('customer'), async (req, res) => {
     await client.query('UPDATE portal_orders SET total=$1,revision=$2,updated_at=NOW() WHERE id=$3', [plan.total, revision, id]);
     await client.query('INSERT INTO portal_order_amendments(order_id,revision,added_items,added_total,added_notes) VALUES($1,$2,$3,$4,$5)',
       [id, revision, JSON.stringify(plan.changes), plan.total - Number(order.total), 'Cantidades modificadas por el cliente']);
+    const recurringRuns = await client.query("SELECT id,shortages FROM portal_recurring_runs WHERE order_id=$1 AND status='PARCIAL' FOR UPDATE", [id]);
+    for (const run of recurringRuns.rows) {
+      const shortages = removeChangedShortages(run.shortages, plan.changes);
+      if (shortages.length !== run.shortages.length) await client.query('UPDATE portal_recurring_runs SET shortages=$1,status=$2 WHERE id=$3', [JSON.stringify(shortages), shortages.length ? 'PARCIAL' : 'COMPLETO', run.id]);
+    }
     for (const table of ['portal_whatsapp_notifications', 'portal_customer_notifications']) {
       await client.query(`INSERT INTO ${table}(order_id,order_revision) VALUES($1,$2) ON CONFLICT (order_id) DO UPDATE SET order_revision=$2,status='PENDIENTE',attempts=0,last_error='',message_id=NULL,updated_at=NOW()`, [id, revision]);
     }
@@ -680,19 +697,28 @@ app.post('/api/admin/recurring', auth('admin'), async (req, res) => {
   } catch (error) { fail(res, error); }
 });
 app.put('/api/admin/recurring/:id', auth('admin'), async (req, res) => {
+  const client = await pool.connect();
   try {
     const id = Number(req.params.id);
     const input = recurringInput(req.body);
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('Programación no válida.');
-    const customer = await pool.query('SELECT id FROM portal_customers WHERE id=$1 AND active=TRUE', [input.customerId]);
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const customer = await client.query('SELECT id FROM portal_customers WHERE id=$1 AND active=TRUE', [input.customerId]);
     if (!customer.rowCount) throw new Error('Selecciona un cliente activo.');
-    const previousRule = await pool.query('SELECT customer_id FROM portal_recurring_rules WHERE id=$1', [id]);
-    if (!previousRule.rowCount) return res.status(404).json({ error: 'Programación no encontrada.' });
+    const previousRule = await client.query('SELECT customer_id,items FROM portal_recurring_rules WHERE id=$1 FOR UPDATE', [id]);
+    if (!previousRule.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Programación no encontrada.' }); }
     if (Number(previousRule.rows[0].customer_id) !== input.customerId) throw new Error('Para otro cliente, crea una nueva programación.');
-    const updated = await pool.query('UPDATE portal_recurring_rules SET customer_id=$1,weekdays=$2,pickup_hour=$3,items=$4,updated_at=NOW() WHERE id=$5 RETURNING id', [input.customerId, input.weekdays, input.pickupHour, JSON.stringify(input.items), id]);
-    if (!updated.rowCount) return res.status(404).json({ error: 'Programación no encontrada.' });
+    await client.query('UPDATE portal_recurring_rules SET weekdays=$1,pickup_hour=$2,items=$3,last_error=\'\',updated_at=NOW() WHERE id=$4', [input.weekdays, input.pickupHour, JSON.stringify(input.items), id]);
+    const run = (await client.query("SELECT id,order_id,shortages FROM portal_recurring_runs WHERE rule_id=$1 AND status IN ('PARCIAL','SIN_EXISTENCIAS') ORDER BY pickup_date DESC LIMIT 1 FOR UPDATE", [id])).rows[0];
+    if (run) {
+      const shortages = retainUnchangedShortages(run.shortages, previousRule.rows[0].items, input.items);
+      if (shortages.length !== run.shortages.length) await client.query('UPDATE portal_recurring_runs SET shortages=$1,status=$2 WHERE id=$3', [JSON.stringify(shortages), shortages.length ? 'PARCIAL' : run.order_id ? 'COMPLETO' : 'CERRADO', run.id]);
+    }
+    await client.query('COMMIT');
     res.json({ updated: true });
-  } catch (error) { fail(res, error); }
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); fail(res, error); }
+  finally { client.release(); }
 });
 app.post('/api/admin/recurring/:id/active', auth('admin'), async (req, res) => {
   try {

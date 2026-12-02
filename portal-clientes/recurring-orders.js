@@ -50,4 +50,18 @@ function planRecurringOrder(catalog, requested, assortedColors, currentPrices) {
   return { items, allocations, shortages, total: items.reduce((sum, item) => sum + item.subtotal, 0) };
 }
 
-module.exports = { nextPickupDate, planRecurringOrder };
+function retainUnchangedShortages(shortages, previousItems, nextItems) {
+  const previous = new Map(previousItems.map(item => [`${item.color}|${item.grade}`, Number(item.bunches)]));
+  const next = new Map(nextItems.map(item => [`${item.color}|${item.grade}`, Number(item.bunches)]));
+  return shortages.filter(item => {
+    const key = `${item.color}|${item.grade}`;
+    return previous.has(key) && next.has(key) && previous.get(key) === next.get(key);
+  });
+}
+
+function removeChangedShortages(shortages, changes) {
+  const changed = new Set(changes.map(item => `${item.color}|${item.grade}`));
+  return shortages.filter(item => !changed.has(`${item.color}|${item.grade}`));
+}
+
+module.exports = { nextPickupDate, planRecurringOrder, retainUnchangedShortages, removeChangedShortages };

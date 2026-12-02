@@ -93,6 +93,8 @@ En el administrador, abra **Pedidos fijos**, seleccione el cliente, los días de
 
 El precio de cada cantidad se guarda al crearla. Si falta flor, se aparta solo lo disponible y se muestra el faltante en rojo en **Pedidos fijos**. El sistema revisa ese faltante cada 30 segundos y, cuando entra flor, la agrega al mismo pedido y actualiza los avisos de WhatsApp. Puede completar el faltante por partes; conserva el precio registrado para esa fecha. La búsqueda termina al llegar la hora de recogida o si el pedido se cancela o despacha. Si no hay ninguna unidad disponible, no se crea un pedido vacío, pero la programación seguirá buscando flor antes de la recogida. Pausar o eliminar la programación evita pedidos futuros, pero conserva los pedidos ya creados y sus reservas. Al editar una programación, los pedidos existentes no cambian.
 
+Si se retira un producto de la programación o el cliente cambia su cantidad en el pedido, se cancela el faltante automático de ese producto para esa fecha. Los demás faltantes continúan buscando flor. La próxima fecha usa la programación actualizada.
+
 ## Límites actuales
 
 - Sin cuenta de WhatsApp Business Platform, número remitente, plantilla de aviso al administrador, plantilla de confirmación al cliente y dirección pública HTTPS, no se pueden registrar pedidos nuevos. Los botones y el webhook solo se usan con avisos pendientes anteriores.

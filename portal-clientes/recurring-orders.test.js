@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { nextPickupDate, planRecurringOrder } = require('./recurring-orders');
+const { nextPickupDate, planRecurringOrder, retainUnchangedShortages, removeChangedShortages } = require('./recurring-orders');
 
 test('al guardar, elige la próxima fecha programada', () => {
   assert.equal(nextPickupDate([2, 4], '2026-12-02', 8, 10), '2026-12-03');
@@ -40,4 +40,15 @@ test('completa faltantes por partes conservando el precio del pedido original', 
   const third = planRecurringOrder([{ color: 'ROJOS', grades: { BAJAS: { bunches: 3 } } }], [{ ...second.shortages[0], bunches: second.shortages[0].missing }], [], { BAJAS: 15000, red: { BAJAS: 15000 } });
   assert.equal(third.items[0].bunches, 3);
   assert.deepEqual(third.shortages, []);
+});
+
+test('elimina faltantes retirados de la programación o modificados por el cliente', () => {
+  const shortages = [
+    { color: 'ROJOS', grade: 'BAJAS', requested: 10, missing: 9 },
+    { color: 'COLORES SURTIDOS', grade: 'BAJAS', requested: 22, missing: 3 }
+  ];
+  const previous = [{ color: 'ROJOS', grade: 'BAJAS', bunches: 10 }, { color: 'COLORES SURTIDOS', grade: 'BAJAS', bunches: 22 }];
+  const next = [{ color: 'COLORES SURTIDOS', grade: 'BAJAS', bunches: 22 }];
+  assert.deepEqual(retainUnchangedShortages(shortages, previous, next), [shortages[1]]);
+  assert.deepEqual(removeChangedShortages(shortages, [{ color: 'ROJOS', grade: 'BAJAS', before: 1, after: 0 }]), [shortages[1]]);
 });
