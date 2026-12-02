@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
-const { missingOrderItems } = require('./portal-order-fulfillment');
+const { priceLinkedRemissionItems } = require('./linked-order-pricing');
 const { colorOf, normalizeVariety } = require('../portal-clientes/colors');
 
 const usePostgres = Boolean(process.env.DATABASE_URL);
@@ -934,7 +934,7 @@ async function createRemission(input) {
       portalOrderItems = orderItems.rows;
       if (!portalOrderItems.length) throw new Error('El pedido seleccionado no tiene productos.');
     }
-    const detailRows = [];
+    let detailRows = [];
     const selectedInThisRemission = new Map();
     for (const requested of items) {
       const selected = requested.type === 'eucalyptus' ? { variety: 'EUCALIPTO', gradeCm: 'HOJA', stemsPerBunch: 0, sourceDate: null } : requested.type === 'export' ? { variety: requested.variety, gradeCm: requested.gradeCm, stemsPerBunch: requested.stemsPerBunch, sourceDate: null } : decodeInventoryKey(requested.key);
@@ -945,23 +945,16 @@ async function createRemission(input) {
         if (requested.bunches > available) throw new Error(`Stock insuficiente de ${selected.variety}. Quedan ${Math.max(available, 0)} ramos.`);
         selectedInThisRemission.set(requested.key, (selectedInThisRemission.get(requested.key) || 0) + requested.bunches);
       }
-      const color = colorOf.get(normalizeVariety(selected.variety));
-      const savedPrice = portalOrderItems.find(row => row.grade === saleGrade && row.color === color)
-        || portalOrderItems.find(row => row.grade === saleGrade && row.color === 'COLORES SURTIDOS' && color !== 'ROJOS');
-      const price = requested.isDonation ? null : savedPrice ? Number(savedPrice.subtotal) / Number(savedPrice.bunches)
-        : await ensurePostgresPrice(client, details.clientName, selected.variety, saleGrade);
-      if (!requested.isDonation && !price) throw new Error(`No hay precio configurado para ${selected.variety} · ${saleGrade}. Regístrelo en Lista de precios.`);
-      const unitPriceBunch = requested.isDonation ? 0 : price;
+      const price = portalOrder ? 0 : requested.isDonation ? 0 : await ensurePostgresPrice(client, details.clientName, selected.variety, saleGrade);
+      if (!portalOrder && !requested.isDonation && !price) throw new Error(`No hay precio configurado para ${selected.variety} · ${saleGrade}. Regístrelo en Lista de precios.`);
       const stems = requested.type === 'eucalyptus' ? requested.stems : requested.bunches * selected.stemsPerBunch;
-      detailRows.push({ ...selected, gradeCm: saleGrade, sourceGradeCm: requested.type === 'eucalyptus' || requested.type === 'export' ? null : selected.gradeCm, bunches: requested.bunches, stems, unitPriceBunch: requested.type === 'eucalyptus' ? 0 : unitPriceBunch, unitPriceStem: requested.type === 'eucalyptus' ? unitPriceBunch : 0, subtotal: (requested.type === 'eucalyptus' ? stems : requested.bunches) * unitPriceBunch, isDonation: requested.isDonation });
+      detailRows.push({ ...selected, gradeCm: saleGrade, sourceGradeCm: requested.type === 'eucalyptus' || requested.type === 'export' ? null : selected.gradeCm, bunches: requested.bunches, stems, unitPriceBunch: requested.type === 'eucalyptus' ? 0 : price, unitPriceStem: requested.type === 'eucalyptus' ? price : 0, subtotal: (requested.type === 'eucalyptus' ? stems : requested.bunches) * price, isDonation: requested.isDonation });
     }
+    if (portalOrder) detailRows = priceLinkedRemissionItems(portalOrderItems, detailRows, portalOrderId);
     const requestedBunches = detailRows.reduce((sum, row) => sum + row.bunches, 0);
     const requestedStems = detailRows.reduce((sum, row) => sum + row.stems, 0);
     const total = detailRows.reduce((sum, row) => sum + row.subtotal, 0);
-    if (portalOrder) {
-      const missing = missingOrderItems(portalOrderItems, detailRows);
-      if (missing.length) throw new Error(`La remisión no cubre el pedido #${portalOrderId}. Faltan: ${missing.join('; ')}.`);
-    }
+    if (portalOrder && Math.abs(total - Number(portalOrder.total)) > 0.01) throw new Error(`El total del pedido #${portalOrderId} no coincide con sus productos guardados. Revisa el pedido antes de crear la remisión.`);
     const sequenceResult = await client.query("SELECT nextval(pg_get_serial_sequence('remissions','id')) AS id");
     const id = Number(sequenceResult.rows[0].id);
     const businessYear = Number(businessToday().slice(0, 4));

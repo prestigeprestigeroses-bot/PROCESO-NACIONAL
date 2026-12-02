@@ -85,7 +85,7 @@ function renderPortalOrderPicker(enabled = true) {
   if (selected) picker.value = selected;
   const order = approved.find(item => String(item.id) === picker.value);
   $('#linked-order-summary').textContent = order
-    ? `Pedido #${order.id} de ${order.name}: ${order.items.map(item => `${item.color} · ${portalGradeNames[item.grade] || item.grade}: ${item.bunches}`).join('; ')}. La remisión debe cubrir todo el pedido.`
+    ? `Pedido #${order.id} de ${order.name} · Total guardado: ${money(order.total)}. ${order.items.map(item => `${item.color} · ${portalGradeNames[item.grade] || item.grade}: ${item.bunches} × ${money(item.pricePerBunch)}`).join('; ')}. La remisión debe cubrir todo el pedido.`
     : selected ? `El pedido #${selected} ya no está disponible. Selecciona otro antes de finalizar.` : enabled ? 'Selecciona un pedido para cerrarlo y liberar su reserva al finalizar esta remisión.' : 'Los pedidos estarán disponibles cuando ambos sistemas usen el mismo PostgreSQL.';
 }
 function portalOrderQuantities(order) {
@@ -403,7 +403,9 @@ function renderLines() {
   $('#summary-count').textContent = `${state.lines.length} ${state.lines.length === 1 ? 'variedad' : 'variedades'}`;
   $('#summary-bunches').textContent = number(bunches);
   $('#summary-stems').textContent = number(stems);
-  $('#summary-total').textContent = money(total);
+  const linkedOrder = state.portalOrders.find(order => String(order.id) === $('#portal-order-id')?.value);
+  $('#summary-total-label').textContent = linkedOrder ? 'Total guardado del pedido' : 'Total de la remisión';
+  $('#summary-total').textContent = linkedOrder ? money(linkedOrder.total) : money(total);
 }
 
 function clientKey(value) {
@@ -423,11 +425,13 @@ function selectedPrice(clientName, variety, gradeCm) {
   const prices = Array.isArray(state.prices) ? state.prices : [];
   const client = clientKey(clientName);
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id')?.value);
-  const color = state.portalPrices.colors?.[clientKey(variety)];
-  if (order && color) {
-    const saved = order.items.find(item => item.grade === gradeCm && item.color === color)
-      || order.items.find(item => item.grade === gradeCm && item.color === 'COLORES SURTIDOS' && color !== 'ROJOS');
-    if (saved?.bunches) return { pricePerBunch: Number(saved.subtotal) / Number(saved.bunches) };
+  if ($('#portal-order-id')?.value) {
+    if (!order) return null;
+    const color = gradeCm === 'HOJA' ? 'EUCALIPTO' : state.portalPrices.colors?.[clientKey(variety)] || (order.items.some(item => item.color === clientKey(variety)) ? clientKey(variety) : null);
+    const orderGrade = gradeCm === 'HOJA' ? 'EUCALIPTO' : gradeCm;
+    const saved = order.items.find(item => item.grade === orderGrade && item.color === color)
+      || order.items.find(item => item.grade === orderGrade && item.color === 'COLORES SURTIDOS' && color && color !== 'ROJOS');
+    return saved?.bunches ? { pricePerBunch: Number(saved.subtotal) / Number(saved.bunches) } : null;
   }
   if (['PRESTIGE', 'PRESTIGIO PERSONAL'].includes(client) && gradeCm === 'NACIONAL') return { pricePerBunch: 5000 };
   const configured = prices.find(row => client && clientKey(row.clientName) === client && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
@@ -935,6 +939,12 @@ $('#portal-order-id').addEventListener('change', () => {
   renderPortalOrderPicker();
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
   if (order) $('#remission-client-name').value = order.name;
+  if (state.lines.length) {
+    state.lines = [];
+    renderVarietyOptions();
+    toast('Pedido seleccionado. Agrega de nuevo los productos para ver sus precios guardados.');
+  }
+  renderLines();
 });
 $('#portal-orders-list').addEventListener('click', event => {
   const button = event.target.closest('[data-remit-order]');
@@ -1082,7 +1092,7 @@ $('#add-line-button').addEventListener('click', () => {
     const available = remainingFor(source);
     if (!available) continue;
     const price = selectedPrice($('#remission-client-name').value, source.variety, gradeCm);
-    if (!isDonation && !price) return error.textContent = `No hay precio para ${source.variety} · ${gradeCm}. Regístrelo en Lista de precios.`;
+    if (!isDonation && !price) return error.textContent = $('#portal-order-id').value ? `${source.variety} · ${gradeCm} no coincide con un producto del pedido seleccionado.` : `No hay precio para ${source.variety} · ${gradeCm}. Regístrelo en Lista de precios.`;
     const use = Math.min(pending, available);
     allocations.push({ source, gradeCm, price, use });
     pending -= use;
@@ -1109,7 +1119,7 @@ $('#add-export-button').addEventListener('click', () => {
   if (!variety) return error.textContent = 'Seleccione una variedad de exportación.';
   if (!Number.isSafeInteger(bunches) || bunches < 1 || !Number.isSafeInteger(stemsPerBunch) || stemsPerBunch < 1) return error.textContent = 'Ingrese ramos y tallos por ramo válidos.';
   const price = selectedPrice($('#remission-client-name').value, variety, gradeCm);
-  if (!isDonation && !price) return error.textContent = `No hay precio para ${variety} · exportación ${gradeCm} cm. Regístrelo en Lista de precios.`;
+  if (!isDonation && !price) return error.textContent = $('#portal-order-id').value ? `${variety} · exportación ${gradeCm} cm no coincide con el pedido seleccionado.` : `No hay precio para ${variety} · exportación ${gradeCm} cm. Regístrelo en Lista de precios.`;
   const key = `export:${clientKey(variety)}:${gradeCm}:${stemsPerBunch}:${isDonation ? 'donacion' : 'venta'}`;
   const existing = state.lines.find(row => row.key === key);
   if (existing) { existing.bunches += bunches; existing.stems = existing.bunches * stemsPerBunch; existing.subtotal = existing.bunches * existing.unitPriceBunch; }
@@ -1122,7 +1132,7 @@ $('#add-eucalyptus-button').addEventListener('click', () => {
   const error = $('#eucalyptus-error'); error.textContent = '';
   if (!Number.isSafeInteger(stems) || stems < 1) return error.textContent = 'Ingrese una cantidad válida de tallos.';
   const price = selectedPrice($('#remission-client-name').value, 'EUCALIPTO', 'HOJA');
-  if (!isDonation && !price) return error.textContent = 'No hay precio por tallo de Eucalipto para este cliente. Regístrelo en Lista de precios.';
+  if (!isDonation && !price) return error.textContent = $('#portal-order-id').value ? 'Eucalipto no está incluido en el pedido seleccionado.' : 'No hay precio por tallo de Eucalipto para este cliente. Regístrelo en Lista de precios.';
   const existing = state.lines.find(row => row.type === 'eucalyptus' && row.isDonation === isDonation);
   if (existing) { existing.stems += stems; existing.subtotal = existing.stems * existing.unitPriceStem; }
   else state.lines.push({ type: 'eucalyptus', key: `eucalyptus:${isDonation ? 'donacion' : 'venta'}`, variety: 'EUCALIPTO', gradeCm: 'HOJA', stemsPerBunch: 0, bunches: 0, stems, unitPriceStem: isDonation ? 0 : Number(price.pricePerBunch), subtotal: isDonation ? 0 : stems * Number(price.pricePerBunch), isDonation });
