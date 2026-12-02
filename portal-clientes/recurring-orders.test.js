@@ -26,3 +26,18 @@ test('reserva solo lo disponible, sin contar dos veces colores surtidos', () => 
   assert.deepEqual(plan.shortages.map(item => [item.color, item.missing]), [['ROJOS', 1], ['COLORES SURTIDOS', 1]]);
   assert.equal(plan.total, 98000);
 });
+
+test('completa faltantes por partes conservando el precio del pedido original', () => {
+  const requested = [{ color: 'ROJOS', grade: 'BAJAS', bunches: 10 }];
+  const first = planRecurringOrder([{ color: 'ROJOS', grades: { BAJAS: { bunches: 4 } } }], requested, [], { BAJAS: 13000, red: { BAJAS: 13000 } });
+  assert.equal(first.items[0].bunches, 4);
+  assert.equal(first.shortages[0].missing, 6);
+  assert.equal(first.shortages[0].price, 13000);
+  const second = planRecurringOrder([{ color: 'ROJOS', grades: { BAJAS: { bunches: 3 } } }], [{ ...first.shortages[0], bunches: first.shortages[0].missing }], [], { BAJAS: 15000, red: { BAJAS: 15000 } });
+  assert.equal(second.items[0].bunches, 3);
+  assert.equal(second.items[0].price, 13000);
+  assert.equal(second.shortages[0].missing, 3);
+  const third = planRecurringOrder([{ color: 'ROJOS', grades: { BAJAS: { bunches: 3 } } }], [{ ...second.shortages[0], bunches: second.shortages[0].missing }], [], { BAJAS: 15000, red: { BAJAS: 15000 } });
+  assert.equal(third.items[0].bunches, 3);
+  assert.deepEqual(third.shortages, []);
+});

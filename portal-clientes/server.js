@@ -13,7 +13,7 @@ const { planOrderEdit } = require('./order-edit');
 const { applyVisibleReduction, planVisibleReduction } = require('./visible-stock');
 const { buildInventoryOverview } = require('./inventory-overview');
 const { colorGroups, colorOf } = require('./colors');
-const { roseGrades, exportGrade } = require('./pricing');
+const { roseGrades, exportGrade, priceForColor } = require('./pricing');
 const { nextPickupDate, planRecurringOrder } = require('./recurring-orders');
 const whatsapp = require('./whatsapp');
 
@@ -189,7 +189,7 @@ async function runRecurringRule(ruleId) {
     }
     let plan;
     if (existing?.modifications_locked) {
-      plan = { items: [], allocations: [], shortages: rule.items.map(item => ({ ...item, requested: item.bunches, reserved: 0, missing: item.bunches })), total: 0 };
+      plan = { items: [], allocations: [], shortages: rule.items.map(item => ({ ...item, requested: item.bunches, reserved: 0, missing: item.bunches, price: priceForColor(currentPrices, item.color, item.grade) })), total: 0 };
     } else {
       plan = planRecurringOrder(await availability(connection), rule.items, assortedColors, currentPrices);
     }
@@ -231,13 +231,73 @@ async function runRecurringRule(ruleId) {
   }
   return result;
 }
+async function replenishRecurringRun(ruleId) {
+  const connection = await pool.connect();
+  let changed = false;
+  try {
+    await connection.query('BEGIN');
+    await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const rule = (await connection.query('SELECT r.*,c.name,c.active AS customer_active FROM portal_recurring_rules r JOIN portal_customers c ON c.id=r.customer_id WHERE r.id=$1 FOR UPDATE OF r', [ruleId])).rows[0];
+    if (!rule?.active || !rule.customer_active) { await connection.query('COMMIT'); return; }
+    const run = (await connection.query("SELECT id,pickup_date::text AS pickup_date,order_id,shortages,status FROM portal_recurring_runs WHERE rule_id=$1 AND status IN ('PARCIAL','SIN_EXISTENCIAS') ORDER BY pickup_date DESC LIMIT 1 FOR UPDATE", [ruleId])).rows[0];
+    const clock = businessClock();
+    if (!run || run.pickup_date < clock.date || (run.pickup_date === clock.date && clock.hour >= Number(rule.pickup_hour))) { await connection.query('COMMIT'); return; }
+    let existing = null;
+    if (run.order_id) {
+      existing = (await connection.query('SELECT id,status,total,revision,modifications_locked FROM portal_orders WHERE id=$1 FOR UPDATE', [run.order_id])).rows[0];
+      if (!existing || existing.status !== 'APROBADO') {
+        await connection.query("UPDATE portal_recurring_runs SET status='CERRADO' WHERE id=$1", [run.id]);
+        await connection.query('COMMIT');
+        return;
+      }
+    } else {
+      existing = (await connection.query("SELECT id,status,total,revision,modifications_locked FROM portal_orders WHERE customer_id=$1 AND pickup_date=$2::date AND status='APROBADO' ORDER BY id LIMIT 1 FOR UPDATE", [rule.customer_id, run.pickup_date])).rows[0];
+    }
+    if (existing?.modifications_locked) { await connection.query('COMMIT'); return; }
+    const requested = run.shortages.map(item => ({ color: item.color, grade: item.grade, bunches: Number(item.missing), price: item.price }));
+    const plan = planRecurringOrder(await availability(connection), requested, assortedColors, await prices(connection, rule.customer_id));
+    if (!plan.items.length) { await connection.query('COMMIT'); return; }
+    let orderId;
+    if (existing) {
+      orderId = Number(existing.id);
+      const previous = (await connection.query('SELECT id,color,grade,price_per_bunch FROM portal_order_items WHERE order_id=$1 FOR UPDATE', [orderId])).rows;
+      for (const item of plan.items) {
+        const same = previous.find(row => row.color === item.color && row.grade === item.grade && Number(row.price_per_bunch) === item.price);
+        if (same) await connection.query('UPDATE portal_order_items SET bunches=bunches+$1,subtotal=subtotal+$2 WHERE id=$3', [item.bunches, item.subtotal, same.id]);
+        else await connection.query('INSERT INTO portal_order_items(order_id,color,grade,bunches,price_per_bunch,subtotal) VALUES($1,$2,$3,$4,$5,$6)', [orderId, item.color, item.grade, item.bunches, item.price, item.subtotal]);
+      }
+      const revision = Number(existing.revision) + 1;
+      await connection.query('UPDATE portal_orders SET total=total+$1,revision=$2,updated_at=NOW() WHERE id=$3', [plan.total, revision, orderId]);
+      await connection.query('INSERT INTO portal_order_amendments(order_id,revision,added_items,added_total,added_notes) VALUES($1,$2,$3,$4,$5)', [orderId, revision, JSON.stringify(plan.items), plan.total, 'Faltantes del pedido fijo agregados automáticamente']);
+      for (const table of ['portal_whatsapp_notifications', 'portal_customer_notifications']) await connection.query(`INSERT INTO ${table}(order_id,order_revision) VALUES($1,$2) ON CONFLICT (order_id) DO UPDATE SET order_revision=$2,status='PENDIENTE',attempts=0,last_error='',message_id=NULL,updated_at=NOW()`, [orderId, revision]);
+    } else {
+      const inserted = await connection.query("INSERT INTO portal_orders(customer_id,status,total,notes,pickup_date,pickup_hour,decided_at) VALUES($1,'APROBADO',$2,'Pedido fijo creado automáticamente',$3,$4,NOW()) RETURNING id", [rule.customer_id, plan.total, run.pickup_date, rule.pickup_hour]);
+      orderId = Number(inserted.rows[0].id);
+      for (const item of plan.items) await connection.query('INSERT INTO portal_order_items(order_id,color,grade,bunches,price_per_bunch,subtotal) VALUES($1,$2,$3,$4,$5,$6)', [orderId, item.color, item.grade, item.bunches, item.price, item.subtotal]);
+      for (const table of ['portal_whatsapp_notifications', 'portal_customer_notifications']) await connection.query(`INSERT INTO ${table}(order_id,order_revision) VALUES($1,1) ON CONFLICT (order_id) DO NOTHING`, [orderId]);
+    }
+    for (const item of plan.allocations) await connection.query('INSERT INTO portal_inventory_reservations(order_id,color,grade,bunches) VALUES($1,$2,$3,$4)', [orderId, item.color, item.grade, item.bunches]);
+    const shortages = run.shortages.map(shortage => {
+      const added = plan.items.find(item => item.color === shortage.color && item.grade === shortage.grade)?.bunches || 0;
+      return { ...shortage, reserved: Number(shortage.reserved || 0) + added, missing: Number(shortage.missing) - added };
+    }).filter(shortage => shortage.missing > 0);
+    await connection.query('UPDATE portal_recurring_runs SET order_id=$1,shortages=$2,status=$3 WHERE id=$4', [orderId, JSON.stringify(shortages), shortages.length ? 'PARCIAL' : 'COMPLETO', run.id]);
+    await connection.query('COMMIT');
+    changed = true;
+  } catch (error) { await connection.query('ROLLBACK').catch(() => {}); throw error; }
+  finally { connection.release(); }
+  if (changed) { broadcastCatalogChanged(); void processWhatsAppQueue(); void processCustomerWhatsAppQueue(); }
+}
 let recurringBusy = false;
 async function processRecurringOrders() {
   if (recurringBusy) return;
   recurringBusy = true;
   try {
     const { rows } = await pool.query('SELECT id FROM portal_recurring_rules WHERE active=TRUE ORDER BY id');
-    for (const row of rows) await runRecurringRule(row.id).catch(error => console.error(`Pedido fijo ${row.id}:`, error.message));
+    for (const row of rows) {
+      await replenishRecurringRun(row.id).catch(error => console.error(`Faltantes del pedido fijo ${row.id}:`, error.message));
+      await runRecurringRule(row.id).catch(error => console.error(`Pedido fijo ${row.id}:`, error.message));
+    }
   } catch (error) { console.error('No se pudieron revisar los pedidos fijos:', error.message); }
   finally { recurringBusy = false; }
 }

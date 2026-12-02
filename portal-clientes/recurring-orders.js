@@ -18,6 +18,8 @@ function planRecurringOrder(catalog, requested, assortedColors, currentPrices) {
   const allocations = [];
   const shortages = [];
   for (const item of [...requested].sort((a, b) => (a.color === 'COLORES SURTIDOS') - (b.color === 'COLORES SURTIDOS'))) {
+    const price = Number(item.price ?? priceForColor(currentPrices, item.color, item.grade));
+    if (!Number.isFinite(price) || price <= 0) throw new Error(`Falta configurar el precio de ${item.grade}.`);
     let needed = item.bunches;
     if (item.color === 'COLORES SURTIDOS') {
       for (const color of assortedColors) {
@@ -41,11 +43,9 @@ function planRecurringOrder(catalog, requested, assortedColors, currentPrices) {
     }
     const reserved = item.bunches - needed;
     if (reserved) {
-      const price = priceForColor(currentPrices, item.color, item.grade);
-      if (!Number.isFinite(price) || price <= 0) throw new Error(`Falta configurar el precio de ${item.grade}.`);
       items.push({ color: item.color, grade: item.grade, bunches: reserved, price, subtotal: reserved * price });
     }
-    if (needed) shortages.push({ color: item.color, grade: item.grade, requested: item.bunches, reserved, missing: needed });
+    if (needed) shortages.push({ color: item.color, grade: item.grade, requested: item.bunches, reserved, missing: needed, price });
   }
   return { items, allocations, shortages, total: items.reduce((sum, item) => sum + item.subtotal, 0) };
 }
