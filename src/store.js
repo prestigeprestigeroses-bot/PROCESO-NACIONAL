@@ -792,30 +792,27 @@ async function ensurePostgresPrice(connection, clientName, variety, gradeCm) {
   const key = normalizedText(clientName);
   const special = prestigeClientKeys.has(key) && gradeCm === 'NACIONAL';
   if (special) return prestigePrice;
-  if (roseGrades.includes(gradeCm) || gradeCm === exportGrade) {
-    const shared = await portalPrices(connection);
-    const color = colorOf.get(normalizeVariety(variety));
-    const price = color ? priceForColor(shared, color, gradeCm) : Number(shared?.[gradeCm]);
-    if (Number.isFinite(price) && price > 0) return price;
-  }
   const result = await connection.query(
     `SELECT id,client_key,price_per_bunch FROM price_lists
      WHERE UPPER(TRIM(variety))=UPPER(TRIM($1)) AND grade_cm=$2 AND client_key = ANY($3::text[])
      ORDER BY CASE WHEN client_key=$4 THEN 0 ELSE 1 END LIMIT 1`,
     [variety, gradeCm, [key, generalPriceKey], key]
   );
-  const price = special ? prestigePrice : Number(result.rows[0]?.price_per_bunch ?? defaultPriceByGrade[gradeCm]);
+  let price = Number(result.rows[0]?.price_per_bunch);
+  if (!result.rows[0] && (roseGrades.includes(gradeCm) || gradeCm === exportGrade)) {
+    const shared = await portalPrices(connection);
+    const color = colorOf.get(normalizeVariety(variety));
+    price = color ? priceForColor(shared, color, gradeCm) : Number(shared?.[gradeCm]);
+  }
+  if (!Number.isFinite(price) || price <= 0) price = Number(defaultPriceByGrade[gradeCm]);
   if (!Number.isFinite(price) || price <= 0) return null;
   if (result.rows[0]?.client_key === key) {
-    if (special && Number(result.rows[0].price_per_bunch) !== prestigePrice) {
-      await connection.query('UPDATE price_lists SET price_per_bunch=$1,updated_at=NOW() WHERE id=$2', [prestigePrice, result.rows[0].id]);
-    }
     return price;
   }
   await connection.query(
     `INSERT INTO price_lists (client_name,client_key,variety,grade_cm,price_per_bunch)
      VALUES ($1,$2,$3,$4,$5)
-     ON CONFLICT (client_key,variety,grade_cm) DO ${special ? 'UPDATE SET price_per_bunch=EXCLUDED.price_per_bunch,updated_at=NOW()' : 'NOTHING'}`,
+     ON CONFLICT (client_key,variety,grade_cm) DO NOTHING`,
     [clientName, key, variety, gradeCm, price]
   );
   return price;
@@ -1630,4 +1627,4 @@ async function inventoryReport(from, to) {
   return { from: start, to: end, opening, closing };
 }
 
-module.exports = { init, listInventory, listInventoryAdjustments, reconcileInventory, cancelInventoryAdjustment, saveInventory, adjustInventory, listPriceLists, portalPrices, savePriceList, deletePriceList, createRemission, assignRemissionItems, setRemissionPrices, updateRemissionNotes, cancelRemission, renumberRemissions, listExportTransfers, createExportTransfer, cancelExportTransfer, listGradeTransfers, createGradeTransfer, listWaste, listPortalReservations, listPortalOrders, createWaste, cancelWaste, listRemissions, searchRemissions, getRemission, dashboard, salesReport, wasteReport, movementsReport, inventoryReport, usePostgres };
+module.exports = { init, listInventory, listInventoryAdjustments, reconcileInventory, cancelInventoryAdjustment, saveInventory, adjustInventory, listPriceLists, portalPrices, savePriceList, deletePriceList, ensurePostgresPrice, createRemission, assignRemissionItems, setRemissionPrices, updateRemissionNotes, cancelRemission, renumberRemissions, listExportTransfers, createExportTransfer, cancelExportTransfer, listGradeTransfers, createGradeTransfer, listWaste, listPortalReservations, listPortalOrders, createWaste, cancelWaste, listRemissions, searchRemissions, getRemission, dashboard, salesReport, wasteReport, movementsReport, inventoryReport, usePostgres };

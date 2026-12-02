@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261201-2">
+  <link rel="stylesheet" href="/styles.css?v=20261201-3">
   <title>Prestige Roses · Inventario y remisiones</title>
 </head>
 <body>
@@ -214,11 +214,11 @@
         </section>
 
         <section class="view" id="view-prices">
-          <div class="section-heading"><div><h2>Lista de precios</h2><p>Los precios actuales de Nacional, Bajas y Exportación 40 cm, incluido el rojo especial, se configuran en el administrador del portal de clientes y se usan también en las remisiones. Las remisiones antiguas conservan el precio con que fueron creadas.</p></div></div>
+          <div class="section-heading"><div><h2>Lista de precios</h2><p>Edita aquí los precios de las remisiones. El precio de un cliente tiene prioridad sobre el precio general y el del portal. Los pedidos y remisiones ya creados conservan el valor con que se registraron.</p></div></div>
           <div id="active-portal-prices" aria-live="polite"></div>
           <div class="pricing-layout">
             <article class="panel form-panel">
-              <div class="panel-title"><span>01</span><div><h3>Registrar o actualizar precios</h3><p>Elija primero un grado y agregue las variedades de ese grado. Deje el cliente vacío para crear precios generales.</p></div></div>
+              <div class="panel-title"><span>01</span><div><h3>Registrar o actualizar precios</h3><p>Elige un cliente y un grado. Puedes cambiar los importes directamente debajo o aplicar uno a todas las variedades. Deja el cliente vacío para crear precios generales.</p></div></div>
               <form id="price-form" class="price-form-grid">
                 <label class="span-2">Cliente (opcional)<input id="price-client-name" name="clientName" list="known-clients" placeholder="Ej. Cliente mayorista"></label>
                 <div class="span-2 price-entry-grade"><strong>1. Seleccione el grado</strong><div class="price-entry-tabs" id="price-entry-tabs"></div></div>
@@ -227,8 +227,9 @@
                 <label id="price-unit-label">Precio por ramo (COP)<input name="pricePerBunch" type="number" min="1" step="1" placeholder="Ej. 6000"></label>
                 <button class="button button--dark span-2" type="button" id="add-price-draft">Agregar variedad a este grado</button>
                 <div class="price-bulk span-2"><div><strong>Precio para las variedades restantes</strong><span>Usa el mismo precio y grado seleccionados para las variedades que aún no se han agregado o configurado para este cliente.</span></div><button class="small-button" type="button" id="add-remaining-price-drafts">Aplicar a las restantes</button></div>
+                <div class="price-bulk span-2"><div><strong>Un precio para todo este grado</strong><span>Actualiza las variedades que ya están en la lista y agrega las que faltan. Después pulsa Guardar precios.</span></div><button class="small-button" type="button" id="apply-all-price-drafts">Aplicar a todas</button></div>
                 <div class="price-draft span-2"><div class="price-draft-heading" id="price-draft-heading"></div><div id="price-draft-lines"></div></div>
-                <button class="button button--primary span-2" type="submit">Guardar precios del cliente</button>
+                <button class="button button--primary span-2" type="submit">Guardar precios</button>
               </form>
               <p class="form-error" id="price-error" role="alert"></p>
             </article>
@@ -293,6 +294,6 @@
 
   <div class="toast" id="toast" role="status"></div>
   <datalist id="known-clients"></datalist>
-  <script src="/app.js?v=20261201-2" defer></script>
+  <script src="/app.js?v=20261201-3" defer></script>
 </body>
 </html>

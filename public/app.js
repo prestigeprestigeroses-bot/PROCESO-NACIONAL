@@ -417,7 +417,7 @@ function renderActivePortalPrices() {
   const prices = state.portalPrices;
   if (!prices || !Object.keys(prices).length) { target.textContent = 'Los precios del portal aún no están disponibles.'; return; }
   const labels = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', '40': 'Exportación 40 cm' };
-  target.innerHTML = `<h3>Precios activos para pedidos y remisiones</h3><div class="price-client-items">${Object.entries(labels).map(([grade, label]) => `<div><strong>${label}</strong><b>${prices[grade] ? money(prices[grade]) : 'Sin precio'} / ramo${grade !== '40' ? `<small> · Rojos: ${money(prices.red?.[grade] ?? prices[grade])}</small>` : ''}</b></div>`).join('')}</div><p>Para cambiarlos, entra al administrador del portal de clientes y abre “Precios del portal y remisiones”.</p>`;
+  target.innerHTML = `<h3>Precios del portal de clientes</h3><div class="price-client-items">${Object.entries(labels).map(([grade, label]) => `<div><strong>${label}</strong><b>${prices[grade] ? money(prices[grade]) : 'Sin precio'} / ramo${grade !== '40' ? `<small> · Rojos: ${money(prices.red?.[grade] ?? prices[grade])}</small>` : ''}</b></div>`).join('')}</div><p>En remisiones manuales se usan primero los precios de la lista del cliente y luego los generales. Estos valores del portal se usan cuando no hay un precio registrado aquí. Los pedidos ya hechos conservan su precio.</p>`;
 }
 function selectedPrice(clientName, variety, gradeCm) {
   const prices = Array.isArray(state.prices) ? state.prices : [];
@@ -430,15 +430,16 @@ function selectedPrice(clientName, variety, gradeCm) {
     if (saved?.bunches) return { pricePerBunch: Number(saved.subtotal) / Number(saved.bunches) };
   }
   if (['PRESTIGE', 'PRESTIGIO PERSONAL'].includes(client) && gradeCm === 'NACIONAL') return { pricePerBunch: 5000 };
+  const configured = prices.find(row => client && clientKey(row.clientName) === client && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
+    || prices.find(row => !row.clientName && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm);
+  if (configured) return configured;
   if (['NACIONAL','BAJAS','NACIONAL GRANEL','BAJAS GRANEL','40'].includes(gradeCm)) {
     const red = color === 'ROJOS';
     const shared = red ? state.portalPrices.red?.[gradeCm] : null;
     const amount = Number(shared ?? state.portalPrices[gradeCm]);
     if (Number.isFinite(amount) && amount > 0) return { pricePerBunch: amount };
   }
-  return prices.find(row => client && clientKey(row.clientName) === client && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
-    || prices.find(row => !row.clientName && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
-    || (defaultPriceByGrade[gradeCm] ? { pricePerBunch: defaultPriceByGrade[gradeCm] } : null);
+  return defaultPriceByGrade[gradeCm] ? { pricePerBunch: defaultPriceByGrade[gradeCm] } : null;
 }
 
 function renderPrices() {
@@ -489,7 +490,7 @@ function renderPriceDrafts() {
   const grade = $('#price-form').elements.gradeCm.value;
   const visible = state.priceDrafts.map((row, index) => ({ row, index })).filter(item => item.row.gradeCm === grade);
   $('#price-draft-heading').textContent = `${state.priceDrafts.length} precios preparados en total · ${visible.length} en este grado. Al guardar se incluyen todos los grados.`;
-  element.innerHTML = visible.map(({ row, index }) => `<div class="price-draft-row"><strong>${escapeHtml(row.variety)}</strong><b>${money(row.pricePerBunch)}${row.gradeCm === 'HOJA' ? ' / tallo' : ' / ramo'}</b><button type="button" class="remove-line" data-remove-price-draft="${index}" aria-label="Quitar ${escapeHtml(row.variety)}">×</button></div>`).join('') || '<span class="price-draft-empty">Aún no hay variedades agregadas en este grado.</span>';
+  element.innerHTML = visible.map(({ row, index }) => `<div class="price-draft-row"><strong>${escapeHtml(row.variety)}</strong><label><span class="sr-only">Precio de ${escapeHtml(row.variety)}</span><input type="number" min="1" step="1" inputmode="numeric" data-price-draft-index="${index}" value="${Number(row.pricePerBunch)}"><small>/ ${row.gradeCm === 'HOJA' ? 'tallo' : 'ramo'}</small></label><button type="button" class="remove-line" data-remove-price-draft="${index}" aria-label="Quitar ${escapeHtml(row.variety)}">×</button></div>`).join('') || '<span class="price-draft-empty">Aún no hay variedades agregadas en este grado.</span>';
 }
 
 function addPriceDraft() {
@@ -529,6 +530,24 @@ function addRemainingPriceDrafts() {
   form.elements.pricePerBunch.value = '';
   renderPriceEntry();
   toast(`${remaining.length} variedades agregadas con el mismo precio.`);
+}
+
+function applyAllPriceDrafts() {
+  const form = $('#price-form');
+  const gradeCm = form.elements.gradeCm.value;
+  const pricePerBunch = Number(form.elements.pricePerBunch.value);
+  const error = $('#price-error');
+  error.textContent = '';
+  if (!Number.isFinite(pricePerBunch) || pricePerBunch <= 0) return error.textContent = 'Ingrese el precio que aplicará a todo el grado.';
+  const options = gradeCm === 'HOJA' ? ['EUCALIPTO'] : varieties;
+  for (const variety of options) {
+    const existing = state.priceDrafts.find(row => row.gradeCm === gradeCm && clientKey(row.variety) === clientKey(variety));
+    if (existing) existing.pricePerBunch = pricePerBunch;
+    else state.priceDrafts.push({ variety, gradeCm, pricePerBunch });
+  }
+  form.elements.pricePerBunch.value = '';
+  renderPriceEntry();
+  toast(`Precio aplicado a ${options.length} variedades de este grado. Pulsa Guardar precios para confirmar.`);
 }
 
 function switchView(view) {
@@ -1140,6 +1159,13 @@ $('#remission-form').addEventListener('submit', async event => {
 
 $('#add-price-draft').addEventListener('click', addPriceDraft);
 $('#add-remaining-price-drafts').addEventListener('click', addRemainingPriceDrafts);
+$('#apply-all-price-drafts').addEventListener('click', applyAllPriceDrafts);
+$('#price-draft-lines').addEventListener('input', event => {
+  const input = event.target.closest('[data-price-draft-index]');
+  if (!input) return;
+  const row = state.priceDrafts[Number(input.dataset.priceDraftIndex)];
+  if (row) row.pricePerBunch = Number(input.value);
+});
 
 $('#price-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -1148,6 +1174,7 @@ $('#price-form').addEventListener('submit', async event => {
   const error = $('#price-error');
   error.textContent = '';
   if (!state.priceDrafts.length) return error.textContent = 'Agregue al menos una variedad a la lista antes de guardar.';
+  if (state.priceDrafts.some(row => !Number.isFinite(row.pricePerBunch) || row.pricePerBunch <= 0)) return error.textContent = 'Revise los precios: todos deben ser mayores que cero.';
   button.disabled = true;
   try {
     const clientName = form.elements.clientName.value.trim();
