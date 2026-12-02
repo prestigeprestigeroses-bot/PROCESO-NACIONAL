@@ -1,6 +1,5 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-process.env.DATABASE_URL ||= 'postgresql://pricing-test:pricing-test@localhost/pricing-test';
 const { ensurePostgresPrice } = require('./store');
 
 test('una remisión manual usa el precio del cliente antes que el general o el portal', async () => {
@@ -32,15 +31,13 @@ test('un precio general se copia al cliente y tiene prioridad sobre el portal', 
   assert.equal(statements[1].params[4], 11000);
 });
 
-test('si no hay precio en la lista, usa el del portal para la remisión', async () => {
+test('si no hay precio en la lista, una remisión manual usa el valor base sin consultar el portal', async () => {
   const connection = {
     async query(sql) {
       if (sql.includes('FROM price_lists')) return { rows: [] };
-      if (sql.includes('to_regclass')) return { rows: [{ base: 'portal_prices', overrides: null }] };
-      if (sql.includes('FROM portal_prices')) return { rows: [{ grade: 'NACIONAL', price_per_bunch: '12000' }] };
       if (sql.includes('INSERT INTO price_lists')) return { rows: [] };
       throw new Error(`Consulta inesperada: ${sql}`);
     }
   };
-  assert.equal(await ensurePostgresPrice(connection, 'Cliente', 'Freedom', 'NACIONAL'), 12000);
+  assert.equal(await ensurePostgresPrice(connection, 'Cliente', 'Freedom', 'NACIONAL'), 10500);
 });

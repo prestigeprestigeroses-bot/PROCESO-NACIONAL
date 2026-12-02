@@ -417,7 +417,7 @@ function renderActivePortalPrices() {
   const prices = state.portalPrices;
   if (!prices || !Object.keys(prices).length) { target.textContent = 'Los precios del portal aún no están disponibles.'; return; }
   const labels = { NACIONAL: 'Nacional bonchado', BAJAS: 'Bajas bonchadas', 'NACIONAL GRANEL': 'Nacional granel', 'BAJAS GRANEL': 'Bajas granel', '40': 'Exportación 40 cm' };
-  target.innerHTML = `<h3>Precios del portal de clientes</h3><div class="price-client-items">${Object.entries(labels).map(([grade, label]) => `<div><strong>${label}</strong><b>${prices[grade] ? money(prices[grade]) : 'Sin precio'} / ramo${grade !== '40' ? `<small> · Rojos: ${money(prices.red?.[grade] ?? prices[grade])}</small>` : ''}</b></div>`).join('')}</div><p>En remisiones manuales se usan primero los precios de la lista del cliente y luego los generales. Estos valores del portal se usan cuando no hay un precio registrado aquí. Los pedidos ya hechos conservan su precio.</p>`;
+  target.innerHTML = `<h3>Precios del sistema de ventas</h3><div class="price-client-items">${Object.entries(labels).map(([grade, label]) => `<div><strong>${label}</strong><b>${prices[grade] ? money(prices[grade]) : 'Sin precio'} / ramo${grade !== '40' ? `<small> · Rojos: ${money(prices.red?.[grade] ?? prices[grade])}</small>` : ''}</b></div>`).join('')}</div><p>Estos precios se aplican a los pedidos del portal. La remisión vinculada conserva el precio guardado en el pedido. Una remisión sin pedido usa la Lista de precios del inventario.</p>`;
 }
 function selectedPrice(clientName, variety, gradeCm) {
   const prices = Array.isArray(state.prices) ? state.prices : [];
@@ -433,12 +433,6 @@ function selectedPrice(clientName, variety, gradeCm) {
   const configured = prices.find(row => client && clientKey(row.clientName) === client && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm)
     || prices.find(row => !row.clientName && clientKey(row.variety) === clientKey(variety) && row.gradeCm === gradeCm);
   if (configured) return configured;
-  if (['NACIONAL','BAJAS','NACIONAL GRANEL','BAJAS GRANEL','40'].includes(gradeCm)) {
-    const red = color === 'ROJOS';
-    const shared = red ? state.portalPrices.red?.[gradeCm] : null;
-    const amount = Number(shared ?? state.portalPrices[gradeCm]);
-    if (Number.isFinite(amount) && amount > 0) return { pricePerBunch: amount };
-  }
   return defaultPriceByGrade[gradeCm] ? { pricePerBunch: defaultPriceByGrade[gradeCm] } : null;
 }
 

@@ -4,7 +4,6 @@ const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { missingOrderItems } = require('./portal-order-fulfillment');
 const { colorOf, normalizeVariety } = require('../portal-clientes/colors');
-const { roseGrades, exportGrade, priceForColor } = require('../portal-clientes/pricing');
 
 const usePostgres = Boolean(process.env.DATABASE_URL);
 const dataDirectory = path.join(process.cwd(), '.data');
@@ -799,11 +798,6 @@ async function ensurePostgresPrice(connection, clientName, variety, gradeCm) {
     [variety, gradeCm, [key, generalPriceKey], key]
   );
   let price = Number(result.rows[0]?.price_per_bunch);
-  if (!result.rows[0] && (roseGrades.includes(gradeCm) || gradeCm === exportGrade)) {
-    const shared = await portalPrices(connection);
-    const color = colorOf.get(normalizeVariety(variety));
-    price = color ? priceForColor(shared, color, gradeCm) : Number(shared?.[gradeCm]);
-  }
   if (!Number.isFinite(price) || price <= 0) price = Number(defaultPriceByGrade[gradeCm]);
   if (!Number.isFinite(price) || price <= 0) return null;
   if (result.rows[0]?.client_key === key) {
