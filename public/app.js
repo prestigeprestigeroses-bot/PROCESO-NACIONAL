@@ -85,7 +85,7 @@ function renderPortalOrderPicker(enabled = true) {
   if (selected) picker.value = selected;
   const order = approved.find(item => String(item.id) === picker.value);
   $('#linked-order-summary').textContent = order
-    ? `Pedido #${order.id} de ${order.name} · Total guardado: ${money(order.total)}. ${order.items.map(item => `${item.color} · ${portalGradeNames[item.grade] || item.grade}: ${item.bunches} × ${money(item.pricePerBunch)}`).join('; ')}. La remisión debe cubrir todo el pedido.`
+    ? `Pedido #${order.id} de ${order.name}: ${order.items.map(item => `${item.color} · ${portalGradeNames[item.grade] || item.grade}: ${item.bunches} × ${money(item.pricePerBunch)}`).join('; ')}. La remisión debe cubrir todo el pedido.`
     : selected ? `El pedido #${selected} ya no está disponible. Selecciona otro antes de finalizar.` : enabled ? 'Selecciona un pedido para cerrarlo y liberar su reserva al finalizar esta remisión.' : 'Los pedidos estarán disponibles cuando ambos sistemas usen el mismo PostgreSQL.';
 }
 function portalOrderQuantities(order) {
@@ -403,9 +403,7 @@ function renderLines() {
   $('#summary-count').textContent = `${state.lines.length} ${state.lines.length === 1 ? 'variedad' : 'variedades'}`;
   $('#summary-bunches').textContent = number(bunches);
   $('#summary-stems').textContent = number(stems);
-  const linkedOrder = state.portalOrders.find(order => String(order.id) === $('#portal-order-id')?.value);
-  $('#summary-total-label').textContent = linkedOrder ? 'Total guardado del pedido' : 'Total de la remisión';
-  $('#summary-total').textContent = linkedOrder ? money(linkedOrder.total) : money(total);
+  $('#summary-total').textContent = money(total);
 }
 
 function clientKey(value) {
