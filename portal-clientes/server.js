@@ -88,6 +88,17 @@ function auth(role) { return async (req, res, next) => {
 }; }
 function setSession(res, value) { res.setHeader('Set-Cookie', `portal_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`); }
 function fail(res, error, code = 400) { res.status(code).json({ error: error.message || String(error) }); }
+const salesPauseMessage = 'Estamos actualizando el sistema. Espera unos minutos para realizar o modificar pedidos.';
+async function salesPaused(connection = pool) {
+  const { rows } = await connection.query('SELECT sales_paused FROM portal_settings WHERE id=1');
+  return Boolean(rows[0]?.sales_paused);
+}
+async function requireSalesOpen(connection) {
+  if (!await salesPaused(connection)) return;
+  const error = new Error(salesPauseMessage);
+  error.code = 'SALES_PAUSED';
+  throw error;
+}
 async function prices(connection = pool, customerId = null) {
   const { rows } = await connection.query('SELECT grade, price_per_bunch FROM portal_prices ORDER BY grade');
   const result = Object.fromEntries(rows.map(row => [row.grade, Number(row.price_per_bunch)]));
@@ -178,6 +189,7 @@ async function runRecurringRule(ruleId) {
   try {
     await connection.query('BEGIN');
     await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    if (await salesPaused(connection)) { await connection.query('COMMIT'); return null; }
     const { rows } = await connection.query(`SELECT r.*,c.name,c.active AS customer_active FROM portal_recurring_rules r JOIN portal_customers c ON c.id=r.customer_id WHERE r.id=$1 FOR UPDATE OF r`, [ruleId]);
     const rule = rows[0];
     if (!rule?.active || !rule.customer_active) { await connection.query('COMMIT'); return null; }
@@ -249,6 +261,7 @@ async function replenishRecurringRun(ruleId) {
   try {
     await connection.query('BEGIN');
     await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    if (await salesPaused(connection)) { await connection.query('COMMIT'); return; }
     const rule = (await connection.query('SELECT r.*,c.name,c.active AS customer_active FROM portal_recurring_rules r JOIN portal_customers c ON c.id=r.customer_id WHERE r.id=$1 FOR UPDATE OF r', [ruleId])).rows[0];
     if (!rule?.active || !rule.customer_active) { await connection.query('COMMIT'); return; }
     const run = (await connection.query("SELECT id,pickup_date::text AS pickup_date,order_id,shortages,status,created_at FROM portal_recurring_runs WHERE rule_id=$1 AND status IN ('PARCIAL','SIN_EXISTENCIAS') ORDER BY pickup_date DESC LIMIT 1 FOR UPDATE", [ruleId])).rows[0];
@@ -328,6 +341,7 @@ async function processRecurringOrders() {
   if (recurringBusy) return;
   recurringBusy = true;
   try {
+    if (await salesPaused()) return;
     const { rows } = await pool.query('SELECT id FROM portal_recurring_rules WHERE active=TRUE ORDER BY id');
     for (const row of rows) {
       await replenishRecurringRun(row.id).catch(error => console.error(`Faltantes del pedido fijo ${row.id}:`, error.message));
@@ -435,6 +449,10 @@ async function init() {
       bunches INTEGER NOT NULL CHECK (bunches >= 0),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (color,grade)
     );
+    CREATE TABLE IF NOT EXISTS portal_settings (
+      id SMALLINT PRIMARY KEY CHECK (id=1), sales_paused BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS portal_orders (
       id BIGSERIAL PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES portal_customers(id), status VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
       total NUMERIC(14,2) NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', pickup_date DATE, pickup_hour SMALLINT, rejection_reason TEXT NOT NULL DEFAULT '',
@@ -511,6 +529,7 @@ async function init() {
     await pool.query('INSERT INTO portal_prices(grade,price_per_bunch) VALUES($1,$2) ON CONFLICT DO NOTHING', [grade, price]);
   }
   for (const color of regularColors) await pool.query('INSERT INTO portal_export_stock(color,bunches) VALUES($1,10) ON CONFLICT DO NOTHING', [color]);
+  await pool.query('INSERT INTO portal_settings(id) VALUES(1) ON CONFLICT DO NOTHING');
 }
 app.get('/api/session', async (req, res) => {
   try { const s = session(req); if (!s) return res.json({ role: null }); if (s.role === 'admin') return res.json({ role: 'admin' }); const { rows } = await pool.query('SELECT id,name FROM portal_customers WHERE id=$1 AND active=TRUE', [s.id]); res.json(rows[0] ? { role: 'customer', name: rows[0].name } : { role: null }); } catch (e) { fail(res, e, 500); }
@@ -536,7 +555,7 @@ app.post('/api/login', async (req, res) => {
   } catch (e) { fail(res, e, 401); }
 });
 app.post('/api/logout', (_req, res) => { res.setHeader('Set-Cookie', 'portal_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true }); });
-app.get('/api/catalog', auth('customer'), async (req, res) => { try { res.json({ colors: await availability(), prices: await prices(pool, req.session.id), automaticWhatsApp: Boolean(whatsapp.customerConfig()), pricingPolicy: 'locked_by_tier' }); } catch (e) { fail(res, e, 500); } });
+app.get('/api/catalog', auth('customer'), async (req, res) => { try { const [colors, customerPrice, paused] = await Promise.all([availability(), prices(pool, req.session.id), salesPaused()]); res.json({ colors, prices: customerPrice, salesPaused: paused, automaticWhatsApp: Boolean(whatsapp.customerConfig()), pricingPolicy: 'locked_by_tier' }); } catch (e) { fail(res, e, 500); } });
 app.get('/api/catalog/events', auth('customer'), (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
   res.flushHeaders();
@@ -578,6 +597,7 @@ app.put('/api/my-orders/:id', auth('customer'), async (req, res) => {
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    await requireSalesOpen(client);
     const { rows } = await client.query('SELECT status,modifications_locked,revision,total FROM portal_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE', [id, req.session.id]);
     const order = rows[0];
     if (!order) return res.status(404).json({ error: 'Pedido no encontrado.' });
@@ -617,7 +637,7 @@ app.put('/api/my-orders/:id', auth('customer'), async (req, res) => {
     res.json({ id, status: 'APROBADO', total: plan.total, revision });
   } catch (error) {
     if (error.code === 'INSUFFICIENT_INVENTORY') return fail(res, error, 409);
-    fail(res, error, 400);
+    fail(res, error, error.code === 'SALES_PAUSED' ? 503 : 400);
   } finally { if (!committed) await client.query('ROLLBACK').catch(() => {}); client.release(); }
 });
 app.post('/api/orders', auth('customer'), async (req, res) => {
@@ -637,6 +657,7 @@ app.post('/api/orders', auth('customer'), async (req, res) => {
     if (pickupDate < `${todayParts.year}-${todayParts.month}-${todayParts.day}`) throw new Error('El día de recogida no puede estar en el pasado.');
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    await requireSalesOpen(client);
     const { rows: matchingOrders } = await client.query("SELECT id,total,notes,pickup_hour,revision,modifications_locked FROM portal_orders WHERE customer_id=$1 AND pickup_date=$2::date AND status='APROBADO' ORDER BY id LIMIT 1 FOR UPDATE", [req.session.id, pickupDate]);
     const existing = matchingOrders[0] || null;
     if (existing?.modifications_locked) { const error = new Error(`El pedido #${existing.id} ya está en preparación. No se pueden agregar productos para ese día.`); error.code = 'ORDER_LOCKED'; throw error; }
@@ -686,16 +707,30 @@ app.post('/api/orders', auth('customer'), async (req, res) => {
     broadcastCatalogChanged();
     void processWhatsAppQueue();
     void processCustomerWhatsAppQueue();
-  } catch (e) { await client.query('ROLLBACK'); fail(res, e, ['INSUFFICIENT_INVENTORY', 'ORDER_LOCKED', 'PRICE_CHANGED'].includes(e.code) ? 409 : 400); } finally { client.release(); }
+  } catch (e) { await client.query('ROLLBACK'); fail(res, e, e.code === 'SALES_PAUSED' ? 503 : ['INSUFFICIENT_INVENTORY', 'ORDER_LOCKED', 'PRICE_CHANGED'].includes(e.code) ? 409 : 400); } finally { client.release(); }
 });
 app.get('/api/admin', auth('admin'), async (_req, res) => {
   try {
-    const [orders, customers, p] = await Promise.all([
+    const [orders, customers, p, paused] = await Promise.all([
       pool.query(`SELECT o.*,c.name,c.phone,(SELECT n.status FROM portal_whatsapp_notifications n WHERE n.order_id=o.id) AS whatsapp_status,(SELECT n.last_error FROM portal_whatsapp_notifications n WHERE n.order_id=o.id) AS whatsapp_error,(SELECT n.status FROM portal_customer_notifications n WHERE n.order_id=o.id) AS customer_whatsapp_status,(SELECT n.last_error FROM portal_customer_notifications n WHERE n.order_id=o.id) AS customer_whatsapp_error,COALESCE(json_agg(json_build_object('color',i.color,'grade',i.grade,'bunches',i.bunches,'subtotal',i.subtotal)) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM portal_orders o JOIN portal_customers c ON c.id=o.customer_id LEFT JOIN portal_order_items i ON i.order_id=o.id GROUP BY o.id,c.id ORDER BY o.id DESC`),
-      pool.query('SELECT c.id,c.name,c.phone,c.login_identifier,c.active,(SELECT COUNT(*)::int FROM portal_orders o WHERE o.customer_id=c.id) AS order_count FROM portal_customers c ORDER BY c.name'), prices()
+      pool.query('SELECT c.id,c.name,c.phone,c.login_identifier,c.active,(SELECT COUNT(*)::int FROM portal_orders o WHERE o.customer_id=c.id) AS order_count FROM portal_customers c ORDER BY c.name'), prices(), salesPaused()
     ]);
-    res.json({ orders: await attachRecurringPending(orders.rows), customers: customers.rows, prices: p, automaticWhatsApp: Boolean(whatsapp.customerConfig()), automaticApproval: Boolean(whatsapp.customerConfig()), whatsappConfigurationIssues: whatsapp.customerConfigurationIssues(), approvalConfigurationIssues: whatsapp.approvalConfigurationIssues() });
+    res.json({ orders: await attachRecurringPending(orders.rows), customers: customers.rows, prices: p, salesPaused: paused, automaticWhatsApp: Boolean(whatsapp.customerConfig()), automaticApproval: Boolean(whatsapp.customerConfig()), whatsappConfigurationIssues: whatsapp.customerConfigurationIssues(), approvalConfigurationIssues: whatsapp.approvalConfigurationIssues() });
   } catch (e) { fail(res, e, 500); }
+});
+app.put('/api/admin/sales-pause', auth('admin'), async (req, res) => {
+  if (typeof req.body.paused !== 'boolean') return res.status(400).json({ error: 'Indica si deseas pausar o reanudar los pedidos.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    await client.query('UPDATE portal_settings SET sales_paused=$1,updated_at=NOW() WHERE id=1', [req.body.paused]);
+    await client.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ salesPaused: req.body.paused });
+    if (!req.body.paused) void processRecurringOrders();
+  } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); }
+  finally { client.release(); }
 });
 app.get('/api/admin/recurring', auth('admin'), async (_req, res) => {
   try {

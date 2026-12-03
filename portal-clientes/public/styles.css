@@ -218,3 +218,11 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .mobile-special-price{display:none}
 @media(max-width:740px){.matrix-row--special-price .matrix-cell,.matrix-row--special-price .matrix-empty{height:58px}.matrix-cell .mobile-special-price{display:block;width:125%;max-width:none;flex:none;transform:scaleX(.8);padding:1px 0;border-radius:2px;white-space:nowrap;font-size:clamp(6px,1.7vw,7px);font-weight:900;line-height:1;background:#cf1735;color:#fff;text-shadow:none;box-shadow:none;animation:matrix-special-price-flash .8s steps(1,end) infinite}}
 @media(prefers-reduced-motion:reduce){.matrix-cell .matrix-special-price,.matrix-cell .mobile-special-price{animation:none;background:#cf1735;color:#fff}}
+.sales-pause-notice,.sales-control{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0;padding:16px 18px;border-radius:14px}
+.sales-pause-notice{background:#fff0d6;border:2px solid #d58a22;color:#5d3706;align-items:flex-start;flex-direction:column;gap:5px}
+.sales-pause-notice strong{font-size:20px}.sales-pause-notice span{line-height:1.4}
+.sales-control{background:#e9f5ed;border:1px solid #9bc8aa;color:#195338}
+.sales-control--paused{background:#fff0e5;border-color:#d99065;color:#823a16}
+.sales-control>div{display:grid;gap:4px}.sales-control strong{font-size:17px}.sales-control span{font-size:13px}
+.sales-control button{white-space:nowrap}.sales-control .primary{width:auto;margin:0}
+@media(max-width:540px){.sales-control{align-items:stretch;flex-direction:column}.sales-control button{width:100%}}

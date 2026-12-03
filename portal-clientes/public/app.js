@@ -40,12 +40,20 @@ function updatePickupHours() {
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
 $('pickup-date').addEventListener('click', event => { try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); } });
-let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', adminCustomers = [], adminInventory = [], adminExportStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
+let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', salesPaused = false, adminCustomers = [], adminInventory = [], adminExportStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
 updatePickupHours();
 async function api(url, options = {}) { const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const body = await res.json(); if (!res.ok) { const error = new Error(body.error || 'No se pudo completar la solicitud.'); error.status = res.status; throw error; } return body; }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-function show(id) { for (const name of ['login','customer','admin']) $(name).classList.toggle('hidden', name !== id); $('logout').classList.toggle('hidden', id === 'login'); $('cart-bar').classList.toggle('hidden', id !== 'customer' || cart.size === 0); }
+function show(id) { for (const name of ['login','customer','admin']) $(name).classList.toggle('hidden', name !== id); $('logout').classList.toggle('hidden', id === 'login'); $('cart-bar').classList.toggle('hidden', id !== 'customer' || salesPaused || cart.size === 0); }
 function toast(message) { $('toast').textContent = message; $('toast').classList.remove('hidden'); setTimeout(() => $('toast').classList.add('hidden'), 4200); }
+function renderSalesPause() {
+  $('sales-pause-notice').classList.toggle('hidden', !salesPaused);
+  $('sales-control').classList.toggle('sales-control--paused', salesPaused);
+  $('sales-control-title').textContent = salesPaused ? 'Pedidos en pausa' : 'Pedidos activos';
+  $('sales-control-description').textContent = salesPaused ? 'Los clientes pueden consultar o cancelar sus pedidos. Los pedidos fijos tampoco se crearán hasta reanudar.' : 'Los clientes pueden realizar pedidos.';
+  $('toggle-sales').textContent = salesPaused ? 'Reanudar pedidos' : 'Pausar pedidos';
+  $('toggle-sales').className = salesPaused ? 'primary' : 'danger';
+}
 function cartKey(color, grade) { return `${color}|${grade}`; }
 function existingPickupOrder(date) {
   return myOrders.filter(order => order.status === 'APROBADO' && String(order.pickup_date || '').slice(0, 10) === date)
@@ -120,7 +128,7 @@ function cartIssue() {
 }
 function syncOrderState(updateError = true) {
   const existing = existingPickupOrder($('pickup-date').value);
-  const issue = existing?.modifications_locked ? `El pedido #${existing.id} ya está en preparación. No puedes agregar más productos para este día.` : priceIssueForOrder(existing) || cartIssue();
+  const issue = salesPaused ? 'Estamos actualizando el sistema. Espera unos minutos para realizar o modificar pedidos.' : existing?.modifications_locked ? `El pedido #${existing.id} ya está en preparación. No puedes agregar más productos para este día.` : priceIssueForOrder(existing) || cartIssue();
   $('submit-order').textContent = existing ? 'Agregar al pedido existente' : 'Realizar pedido';
   $('submit-order').disabled = ordering || !automaticWhatsApp || !cart.size || Boolean(issue);
   if (updateError && $('review-dialog').open) $('order-error').textContent = issue;
@@ -133,8 +141,8 @@ function renderCatalog() {
   const rows = available.map(row => `<tr><th scope="row"><span class="matrix-color"><span class="swatch" style="background:${row.color === 'COLORES SURTIDOS' ? rainbow : (swatches[row.color] || '#ddd')}"></span>${esc(row.color)}</span></th>${matrixGradeOrder.map(grade => {
     const stock = row.grades[grade]?.bunches || 0;
     const qty = cart.get(cartKey(row.color, grade)) || 0;
-    const price = currentPrice(row.color, grade), priced = price > 0;
-    return `<td>${stock || qty ? `<div class="matrix-cell ${qty ? 'matrix-cell--selected' : ''}"><button data-action="minus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty && priced ? '' : 'disabled'} aria-label="Quitar ${esc(gradeNames[grade])} de ${esc(row.color)}">−</button><input data-color="${esc(row.color)}" data-grade="${esc(grade)}" type="number" inputmode="numeric" min="0" max="${stock}" value="${qty}" ${priced ? '' : 'disabled'} aria-label="Ramos de ${esc(row.color)}, ${esc(gradeNames[grade])}"><button data-action="plus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty >= stock || !priced ? 'disabled' : ''} aria-label="Agregar ${esc(gradeNames[grade])} de ${esc(row.color)}">+</button><small>● ${stock} unds</small>${!priced ? '<small>Sin precio</small>' : row.color === 'ROJOS' && prices.red?.[grade] ? `<small class="matrix-special-price">${format(price)} / ${priceUnit(grade)} rojo</small>` : ''}</div>` : '<div class="matrix-empty" aria-label="Sin disponibilidad">—</div>'}</td>`;
+    const price = currentPrice(row.color, grade), priced = price > 0, canSelect = priced && !salesPaused;
+    return `<td>${stock || qty ? `<div class="matrix-cell ${qty ? 'matrix-cell--selected' : ''}"><button data-action="minus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty && canSelect ? '' : 'disabled'} aria-label="Quitar ${esc(gradeNames[grade])} de ${esc(row.color)}">−</button><input data-color="${esc(row.color)}" data-grade="${esc(grade)}" type="number" inputmode="numeric" min="0" max="${stock}" value="${qty}" ${canSelect ? '' : 'disabled'} aria-label="Ramos de ${esc(row.color)}, ${esc(gradeNames[grade])}"><button data-action="plus" data-color="${esc(row.color)}" data-grade="${esc(grade)}" ${qty >= stock || !canSelect ? 'disabled' : ''} aria-label="Agregar ${esc(gradeNames[grade])} de ${esc(row.color)}">+</button><small>● ${stock} unds</small>${!priced ? '<small>Sin precio</small>' : row.color === 'ROJOS' && prices.red?.[grade] ? `<small class="matrix-special-price">${format(price)} / ${priceUnit(grade)} rojo</small>` : ''}</div>` : '<div class="matrix-empty" aria-label="Sin disponibilidad">—</div>'}</td>`;
   }).join('')}</tr>`).join('');
   $('catalog').innerHTML = `<div class="matrix-availability-key"><span>CANTIDAD DISPONIBLE</span></div><div class="order-matrix-scroll"><table class="order-matrix"><thead><tr class="matrix-desktop-header"><th scope="col">Color</th>${matrixGradeOrder.map(column).join('')}</tr><tr class="matrix-mobile-group"><th scope="col" rowspan="2">Color</th><th scope="colgroup" colspan="2" data-family="nacional">NACIONAL</th><th scope="colgroup" colspan="2" data-family="bajas">BAJAS</th><th scope="col" rowspan="2" data-grade="40">Exportación 40 cm<small>${format(prices['40'])} / ramo</small></th></tr><tr class="matrix-mobile-grades">${matrixGradeOrder.slice(0, 4).map(grade => `<th scope="col" data-grade="${grade}"><span>${esc(({ NACIONAL: 'Bonchado', 'NACIONAL GRANEL': 'Granel', BAJAS: 'Bonchadas', 'BAJAS GRANEL': 'Granel' })[grade])}</span><small>${format(prices[grade])} / ${priceUnit(grade)}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;  $('catalog').querySelector('.matrix-help')?.remove();
   if (!prices['40']) $('catalog').querySelector('.matrix-mobile-group th[data-grade="40"] small').textContent = 'Sin precio';
@@ -148,7 +156,7 @@ function renderCatalog() {
     trigger.dataset.grade = input.dataset.grade;
     trigger.disabled = input.disabled;
     trigger.setAttribute('aria-label', `Cambiar cantidad de ${input.getAttribute('aria-label')}`);
-    const stock = Number(input.max), selected = Number(input.value); trigger.innerHTML = `<span class="mobile-stock-value">${stock}</span><small>${input.disabled ? 'Sin precio' : 'unds'}</small>${selected ? `<span class="mobile-picked">${selected} elegidos</span>` : ''}`;
+    const stock = Number(input.max), selected = Number(input.value); trigger.innerHTML = `<span class="mobile-stock-value">${stock}</span><small>${input.disabled && !salesPaused ? 'Sin precio' : 'unds'}</small>${selected ? `<span class="mobile-picked">${selected} elegidos</span>` : ''}`;
     const specialPrice = cell.querySelector('.matrix-special-price');
     if (specialPrice) {
       cell.closest('tr').classList.add('matrix-row--special-price');
@@ -181,12 +189,15 @@ function setQuantity(color, grade, value) {
   if (issue && quantity > previous) { if (previous) cart.set(key, previous); else cart.delete(key); toast(issue); }
   renderCatalog();
 }
-function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => { const [color, grade] = key.split('|'); return sum+n*priceForPickup(color, grade); },0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || !count); }
+function renderCart() { const count = [...cart.values()].reduce((a,b) => a+b,0), total = [...cart].reduce((sum,[key,n]) => { const [color, grade] = key.split('|'); return sum+n*priceForPickup(color, grade); },0); $('cart-count').textContent = count ? `${count} unidades` : 'Sin productos'; $('cart-total').textContent = format(total); $('cart-bar').classList.toggle('hidden', role !== 'customer' || salesPaused || !count); }
 async function loadCatalog() {
   const priorIssue = cartIssue();
-  const data = await api('/api/catalog'); catalog = data.colors; prices = data.prices; automaticWhatsApp = data.automaticWhatsApp; previewMode = Boolean(data.previewMode); pricingPolicy = data.pricingPolicy || '';
+  const data = await api('/api/catalog'); catalog = data.colors; prices = data.prices; automaticWhatsApp = data.automaticWhatsApp; previewMode = Boolean(data.previewMode); pricingPolicy = data.pricingPolicy || ''; salesPaused = Boolean(data.salesPaused);
+  renderSalesPause();
+  if (salesPaused && $('quantity-dialog').open) $('quantity-dialog').close();
+  if (salesPaused && $('edit-order-dialog').open) { $('edit-order-dialog').close(); toast('Los pedidos se pausaron. Podrás modificarlos al reanudar.'); }
   for (const key of cart.keys()) { const [color, grade] = key.split('|'); if (currentPrice(color, grade) <= 0) cart.delete(key); }
-  $('notification-hint').textContent = previewMode ? 'Vista previa: los pedidos son de muestra. No se usa la base de datos real ni se envían mensajes de WhatsApp.' : automaticWhatsApp ? '' : 'Los pedidos están temporalmente deshabilitados: falta configurar la confirmación automática de WhatsApp.';
+  $('notification-hint').textContent = salesPaused ? 'Estamos actualizando el sistema. Espera unos minutos para realizar o modificar pedidos.' : previewMode ? 'Vista previa: los pedidos son de muestra. No se usa la base de datos real ni se envían mensajes de WhatsApp.' : automaticWhatsApp ? '' : 'Los pedidos están temporalmente deshabilitados: falta configurar la confirmación automática de WhatsApp.';
   $('submit-order').textContent = 'Realizar pedido';
   const picker = $('color-select'), selected = picker.value; picker.replaceChildren(new Option('Selecciona un color', ''));
   const available = catalog.filter(row => gradeOrder.some(grade => row.grades[grade].bunches > 0) || [...cart.keys()].some(key => key.startsWith(`${row.color}|`)));
@@ -264,7 +275,7 @@ function orderHtml(order, admin) {
   const price = `<p class="order-price"><strong>Valor total: ${format(order.total)}</strong>${order.notes ? ` · ${esc(order.notes)}` : ''}</p>`;
   const whatsapp = admin && order.whatsapp_status ? `<p class="notice-status">Aviso WhatsApp: ${order.whatsapp_status === 'SOLICITADO' ? 'aceptado por Meta' : order.whatsapp_status === 'ERROR' ? 'falló; se reintentará' : order.whatsapp_status === 'CANCELADO' ? 'cancelado' : automaticWhatsApp ? 'en proceso' : 'pendiente de configurar'}${order.whatsapp_status === 'ERROR' && order.whatsapp_error ? `<br><strong>${esc(order.whatsapp_error)}</strong>` : ''}</p>` : '';
   const rejection = order.rejection_reason ? `<p>Motivo: ${esc(order.rejection_reason)}</p>` : '';
-  const actions = admin ? `<div class="order-actions">${order.status === 'PENDIENTE' ? `<button class="primary" data-decision="APROBADO" data-id="${order.id}">Aprobar pedido</button><button class="danger" data-decision="RECHAZADO" data-id="${order.id}">Rechazar</button>` : ''}${active ? `<button class="secondary" data-cancel-order="${order.id}">Cancelar pedido</button>` : ''}<button class="danger" data-delete-order="${order.id}">Eliminar pedido</button></div>` : active && !order.modifications_locked ? `<div class="order-actions">${order.status === 'APROBADO' ? `<button class="primary" type="button" data-edit-order="${order.id}">Modificar pedido</button>` : ''}<button class="danger" data-customer-cancel-order="${order.id}">Cancelar pedido</button></div>` : '';
+  const actions = admin ? `<div class="order-actions">${order.status === 'PENDIENTE' ? `<button class="primary" data-decision="APROBADO" data-id="${order.id}">Aprobar pedido</button><button class="danger" data-decision="RECHAZADO" data-id="${order.id}">Rechazar</button>` : ''}${active ? `<button class="secondary" data-cancel-order="${order.id}">Cancelar pedido</button>` : ''}<button class="danger" data-delete-order="${order.id}">Eliminar pedido</button></div>` : active && !order.modifications_locked ? `<div class="order-actions">${order.status === 'APROBADO' && !salesPaused ? `<button class="primary" type="button" data-edit-order="${order.id}">Modificar pedido</button>` : ''}<button class="danger" data-customer-cancel-order="${order.id}">Cancelar pedido</button></div>` : '';
   return `${opening}${header}<div class="order-card-content">${products}${pendingHtml}${pickup}${price}${whatsapp}${rejection}${actions}</div>${finished ? '</details>' : '</article>'}`;
 }
 function updateEditOrderSummary() {
@@ -285,6 +296,7 @@ function updateEditOrderSummary() {
   $('edit-order-error').textContent = !valid ? 'Ingresa cantidades enteras entre 0 y 10.000.' : changed && !count ? 'Para quitar todos los productos, usa Cancelar pedido.' : '';
 }
 function openEditOrder(id) {
+  if (salesPaused) return toast('Estamos actualizando el sistema. Espera unos minutos para modificar pedidos.');
   const order = myOrders.find(row => String(row.id) === String(id));
   if (!order || order.status !== 'APROBADO' || order.modifications_locked) return toast('Este pedido ya no se puede modificar.');
   if (order.items.some(item => !Number.isSafeInteger(Number(item.id)) || !(previousUnitPrice(item) > 0))) return toast('Actualiza la página para cargar los productos y precios del pedido.');
@@ -407,6 +419,8 @@ function renderAdminOrders(orders) {
 async function loadAdmin() {
   const data = await api('/api/admin');
   prices = data.prices;
+  salesPaused = Boolean(data.salesPaused);
+  renderSalesPause();
   automaticWhatsApp = data.automaticWhatsApp;
   $('whatsapp-state').textContent = automaticWhatsApp ? 'Cada pedido nuevo se aprueba al registrarse. Se solicita un aviso a tu WhatsApp y una confirmación al cliente.' : 'La confirmación automática no está configurada: ' + data.whatsappConfigurationIssues.join('; ');
   if (!priceFormDirty && !$('prices-form').contains(document.activeElement)) {
@@ -489,13 +503,24 @@ $('submit-order').addEventListener('click', async () => {
     $('order-success-message').textContent = previewMode ? 'Pedido de muestra guardado. No se envió ningún WhatsApp.' : result.updated ? 'Agregamos los productos al mismo pedido. Te enviaremos el resumen actualizado por WhatsApp.' : 'Tu pedido quedó aprobado. Te enviaremos la confirmación por WhatsApp.';
     $('order-success-dialog').showModal();
     void Promise.all([loadCatalog(), loadMyOrders()]).catch(() => toast('Actualiza la página para ver el pedido y la disponibilidad.'));
-  } catch (error) { if (error.status === 409) { await loadMyOrders().catch(() => {}); await loadCatalog().catch(() => {}); } $('order-error').textContent = error.message; }
+  } catch (error) { if (error.status === 409 || error.status === 503) { await loadMyOrders().catch(() => {}); await loadCatalog().catch(() => {}); } $('order-error').textContent = error.message; }
   finally { ordering = false; syncOrderState(false); }
 });
 $('close-order-success').addEventListener('click', () => $('order-success-dialog').close());
 $('prices-form').addEventListener('input', () => { priceFormDirty = true; });
 $('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); priceFormDirty = false; $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
 $('admin').addEventListener('click', event => { const button = event.target.closest('[data-admin-view]'); if (button) showAdminView(button.dataset.adminView); });
+$('toggle-sales').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api('/api/admin/sales-pause', { method: 'PUT', body: JSON.stringify({ paused: !salesPaused }) });
+    salesPaused = Boolean(result.salesPaused);
+    renderSalesPause();
+    toast(salesPaused ? 'Pedidos pausados. Los clientes ya no pueden registrar pedidos.' : 'Pedidos reanudados. Los clientes ya pueden registrar pedidos.');
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+});
 for (const color of Object.keys(swatches).filter(value => value !== 'EUCALIPTO')) $('recurring-color').add(new Option(color, color));
 for (const grade of gradeOrder) $('recurring-grade').add(new Option(gradeNames[grade] || grade, grade));
 for (let hour = 6; hour <= 14; hour += 1) $('recurring-hour').add(new Option(`${hour > 12 ? hour - 12 : hour}:00 ${hour < 12 ? 'a. m.' : 'p. m.'}`, String(hour)));
@@ -612,6 +637,7 @@ $('edit-order-form').addEventListener('submit', async event => {
     await Promise.all([loadMyOrders(), loadCatalog()]);
     toast('Pedido modificado. Las cantidades, la reserva y el total quedaron actualizados.');
   } catch (error) {
+    if (error.status === 503) { await loadCatalog().catch(() => {}); button.disabled = false; toast(error.message); return; }
     if (error.status === 409) await loadCatalog().catch(() => {});
     updateEditOrderSummary();
     $('edit-order-error').textContent = error.message;
