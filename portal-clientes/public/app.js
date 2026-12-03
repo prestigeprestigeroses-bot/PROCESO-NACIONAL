@@ -40,7 +40,7 @@ function updatePickupHours() {
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
 $('pickup-date').addEventListener('click', event => { try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); } });
-let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', salesPaused = false, adminCustomers = [], adminInventory = [], adminExportStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
+let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', salesPaused = false, adminCustomers = [], adminInventory = [], adminVisibleReductions = [], adminExportStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
 updatePickupHours();
 async function api(url, options = {}) { const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const body = await res.json(); if (!res.ok) { const error = new Error(body.error || 'No se pudo completar la solicitud.'); error.status = res.status; throw error; } return body; }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -363,12 +363,23 @@ function renderAdminInventory() {
     return `<article class="inventory-card ${cell.shortage ? 'inventory-card--shortage' : ''}" style="--inventory-color:${swatches[cell.color] || '#5f8c70'}"><h3>${esc(cell.color)}<small>${esc(gradeNames[cell.grade] || cell.grade)}</small></h3><div class="inventory-figures"><span>Real<strong>${cell.real}</strong></span><span>Pendientes<strong>${cell.pending}</strong></span><span>Aprobados<strong>${cell.approved}</strong></span><span>Ocultos<strong>${cell.hidden || 0}</strong></span><span>Disponible<strong>${cell.available}</strong></span></div>${cell.shortage ? `<p class="inventory-shortage">Faltan ${cell.shortage} ramos para cubrir pedidos pendientes y aprobados.</p>` : ''}${activeOrders.length ? `<details data-cell="${esc(cellKey)}" ${openCells.has(cellKey) ? 'open' : ''}><summary>Ver ${activeOrders.length} pedido${activeOrders.length === 1 ? '' : 's'}</summary><ul>${activeOrders.map(order => `<li><strong>#${esc(order.id)}</strong> · ${esc(order.name)} · ${order.bunches} ramos · ${esc(order.status.toLowerCase())}</li>`).join('')}</ul></details>` : ''}</article>`;
   }).join('') || '<p>No hay ramos ni reservas para este grado.</p>';
 }
+function visibleStockSelection() {
+  return { color: $('visible-stock-color').value, grade: $('visible-stock-grade').value };
+}
+function updateVisibleStockSelection() {
+  const { color, grade } = visibleStockSelection();
+  const hidden = adminVisibleReductions.reduce((sum, row) => sum + Number(row.bunches), 0);
+  const selected = adminVisibleReductions.filter(row => (!color || row.color === color) && (!grade || row.grade === grade))
+    .reduce((sum, row) => sum + Number(row.bunches), 0);
+  $('visible-stock-state').textContent = hidden ? `${hidden} ramos ocultos en ventas.${color || grade ? ` En esta selección: ${selected}.` : ''}` : 'Sin ajustes de disponibilidad.';
+  $('restore-visible-stock').disabled = selected === 0;
+  $('restore-visible-stock').textContent = color || grade ? 'Restaurar selección' : 'Restaurar todos los ajustes';
+}
 async function loadAdminInventory() {
   const data = await api('/api/admin/inventory');
   adminInventory = data.inventory;
-  const hidden = data.reductions.reduce((sum, row) => sum + Number(row.bunches), 0);
-  $('visible-stock-state').textContent = hidden ? `${hidden} ramos ocultos en ventas por este ajuste.` : 'Sin ajustes de disponibilidad.';
-  $('restore-visible-stock').disabled = hidden === 0;
+  adminVisibleReductions = data.reductions;
+  updateVisibleStockSelection();
   renderAdminInventory();
 }
 function renderAdminOrders(orders) {
@@ -510,6 +521,8 @@ $('close-order-success').addEventListener('click', () => $('order-success-dialog
 $('prices-form').addEventListener('input', () => { priceFormDirty = true; });
 $('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}; for (const grade of gradeOrder.slice(0,4)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red })}); priceFormDirty = false; $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
 $('admin').addEventListener('click', event => { const button = event.target.closest('[data-admin-view]'); if (button) showAdminView(button.dataset.adminView); });
+for (const color of Object.keys(swatches).filter(value => !['EUCALIPTO', 'COLORES SURTIDOS'].includes(value))) $('visible-stock-color').add(new Option(color, color));
+for (const grade of gradeOrder) $('visible-stock-grade').add(new Option(gradeNames[grade], grade));
 $('toggle-sales').addEventListener('click', async event => {
   const button = event.currentTarget;
   button.disabled = true;
@@ -649,24 +662,30 @@ $('admin-orders').addEventListener('click', async e => { const button = e.target
 $('admin-refresh').addEventListener('click', () => loadAdmin().catch(e => toast(e.message)));
 $('inventory-refresh').addEventListener('click', () => loadAdminInventory().then(() => toast('Inventario actualizado.')).catch(error => toast(error.message)));
 $('inventory-grade').addEventListener('change', renderAdminInventory);
+$('visible-stock-color').addEventListener('change', updateVisibleStockSelection);
+$('visible-stock-grade').addEventListener('change', updateVisibleStockSelection);
 $('visible-stock-form').addEventListener('submit', async event => {
   event.preventDefault();
   const button = event.target.querySelector('button[type="submit"]');
   const percent = Number(new FormData(event.target).get('percent'));
+  const selection = visibleStockSelection();
   button.disabled = true;
   try {
-    const result = await api('/api/admin/visible-stock/reduce', { method: 'POST', body: JSON.stringify({ percent }) });
-    $('visible-stock-message').textContent = `Se redujeron ${result.reduced} ramos de la disponibilidad visible.`;
+    const result = await api('/api/admin/visible-stock/reduce', { method: 'POST', body: JSON.stringify({ percent, ...selection }) });
+    $('visible-stock-message').textContent = `Se redujeron ${result.reduced} ramos de la disponibilidad visible${selection.color || selection.grade ? ' en la selección' : ''}.`;
     await loadAdminInventory();
   } catch (error) { $('visible-stock-message').textContent = error.message; }
   finally { button.disabled = false; }
 });
 $('restore-visible-stock').addEventListener('click', async event => {
-  if (!confirm('¿Restaurar todos los ramos ocultos por este ajuste? Las reservas de pedidos seguirán iguales.')) return;
+  const selection = visibleStockSelection();
+  const scoped = Boolean(selection.color || selection.grade);
+  if (!confirm(`¿Restaurar ${scoped ? 'los ramos ocultos de esta selección' : 'todos los ramos ocultos'}? Las reservas de pedidos seguirán iguales.`)) return;
   event.target.disabled = true;
   try {
-    await api('/api/admin/visible-stock/reductions', { method: 'DELETE' });
-    $('visible-stock-message').textContent = 'Disponibilidad visible restaurada. Las reservas no cambiaron.';
+    const query = new URLSearchParams(selection);
+    await api(`/api/admin/visible-stock/reductions?${query}`, { method: 'DELETE' });
+    $('visible-stock-message').textContent = `Disponibilidad visible restaurada${scoped ? ' para esta selección' : ''}. Las reservas no cambiaron.`;
     await loadAdminInventory();
   } catch (error) { $('visible-stock-message').textContent = error.message; event.target.disabled = false; }
 });

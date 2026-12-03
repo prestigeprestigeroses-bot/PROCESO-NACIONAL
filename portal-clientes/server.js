@@ -30,6 +30,12 @@ const regularColors = colorGroups.map(([name]) => name);
 const assortedColors = regularColors.filter(color => color !== 'ROJOS');
 const colors = [...regularColors, assortedColor];
 const norm = value => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
+function visibleStockSelection(values) {
+  const color = norm(values.color), grade = norm(values.grade);
+  if (color && !regularColors.includes(color)) throw new Error('Selecciona un color válido. Colores surtidos comparte las existencias de los demás colores.');
+  if (grade && !grades.includes(grade)) throw new Error('Selecciona una categoría válida.');
+  return { color, grade };
+}
 function loginIdentifier(value) {
   const identifier = String(value || '').trim();
   if (identifier && (!/^[A-Za-z0-9._-]{3,30}$/.test(identifier) || !/[A-Za-z]/.test(identifier))) {
@@ -845,12 +851,14 @@ app.get('/api/admin/inventory', auth('admin'), async (_req, res) => {
 app.post('/api/admin/visible-stock/reduce', auth('admin'), async (req, res) => {
   const percent = Number(req.body.percent);
   if (!Number.isInteger(percent) || percent < 1 || percent > 100) return res.status(400).json({ error: 'Elige un porcentaje entero entre 1 y 100.' });
+  let selection;
+  try { selection = visibleStockSelection(req.body); } catch (error) { return fail(res, error); }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
-    const plan = planVisibleReduction(await availability(client), percent, assortedColor);
-    if (!plan.target) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'No hay ramos libres para reducir.' }); }
+    const plan = planVisibleReduction(await availability(client), percent, assortedColor, selection);
+    if (!plan.target) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Este porcentaje no reduce ningún ramo libre de la selección. Elige un porcentaje mayor o revisa las existencias.' }); }
     for (const row of plan.reductions) await client.query(`
       INSERT INTO portal_visible_reductions(color,grade,bunches) VALUES($1,$2,$3)
       ON CONFLICT (color,grade) DO UPDATE SET bunches=portal_visible_reductions.bunches+EXCLUDED.bunches,updated_at=NOW()
@@ -862,11 +870,13 @@ app.post('/api/admin/visible-stock/reduce', auth('admin'), async (req, res) => {
   finally { client.release(); }
 });
 app.delete('/api/admin/visible-stock/reductions', auth('admin'), async (_req, res) => {
+  let selection;
+  try { selection = visibleStockSelection(_req.query); } catch (error) { return fail(res, error); }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
-    const result = await client.query('DELETE FROM portal_visible_reductions');
+    const result = await client.query("DELETE FROM portal_visible_reductions WHERE ($1::text='' OR color=$1) AND ($2::text='' OR grade=$2)", [selection.color, selection.grade]);
     await client.query('COMMIT');
     broadcastCatalogChanged();
     res.json({ restored: result.rowCount });

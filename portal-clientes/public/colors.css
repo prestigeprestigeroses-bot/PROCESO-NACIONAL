@@ -81,7 +81,7 @@ details.admin-section:not([open])>.admin-collapse-summary::before{content:'▸'}
 .visible-stock-panel strong{display:block;font-size:13px;color:#20583c}
 #visible-stock-form{display:flex;align-items:end;gap:9px;flex-wrap:wrap;margin-top:9px}
 #visible-stock-form label{margin:0;width:150px}
-#visible-stock-form input{margin-top:4px;padding:8px}
+#visible-stock-form input,#visible-stock-form select{width:100%;margin-top:4px;padding:8px;min-height:38px}
 #visible-stock-form button{min-height:38px;padding:9px 12px}
 .visible-stock-panel .feedback{margin:6px 0 0}
 .inventory-overview{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:9px}

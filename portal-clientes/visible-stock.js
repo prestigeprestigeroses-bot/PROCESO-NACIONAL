@@ -12,10 +12,10 @@ function applyVisibleReduction(catalog, reductions, assortedColors) {
   return result;
 }
 
-function planVisibleReduction(catalog, percent, assortedColor, random = Math.random) {
+function planVisibleReduction(catalog, percent, assortedColor, selection = {}, random = Math.random) {
   if (!Number.isInteger(percent) || percent < 1 || percent > 100) throw new Error('Elige un porcentaje entre 1 y 100.');
-  const cells = catalog.flatMap(row => row.color === assortedColor ? [] : Object.entries(row.grades)
-    .filter(([, stock]) => Number(stock.bunches) > 0)
+  const cells = catalog.flatMap(row => row.color === assortedColor || (selection.color && row.color !== selection.color) ? [] : Object.entries(row.grades)
+    .filter(([grade, stock]) => (!selection.grade || grade === selection.grade) && Number(stock.bunches) > 0)
     .map(([grade, stock]) => ({ color: row.color, grade, available: Number(stock.bunches) })));
   const total = cells.reduce((sum, cell) => sum + cell.available, 0);
   const target = Math.round(total * percent / 100);
