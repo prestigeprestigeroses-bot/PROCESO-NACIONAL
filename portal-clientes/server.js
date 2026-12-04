@@ -7,6 +7,7 @@ const path = require('node:path');
 const express = require('express');
 const { Pool } = require('pg');
 const { listInventory } = require('./inventory');
+const { manualBalance } = require('./manual-granel');
 const { allocateReservations, applyReservations } = require('./reservations');
 const { customerPrices, planAdditions } = require('./order-amendment');
 const { planOrderEdit } = require('./order-edit');
@@ -114,7 +115,7 @@ async function prices(connection = pool, customerId = null) {
   const customer = await connection.query('SELECT name,login_identifier FROM portal_customers WHERE id=$1', [customerId]);
   return customerPrices(result, customer.rows[0]?.name, customer.rows[0]?.login_identifier);
 }
-function summarize(lots, exportStocks = []) {
+function summarize(lots, exportStocks = [], manualGranel = []) {
   const result = Object.fromEntries(colors.map(color => [color, { color, grades: Object.fromEntries(grades.map(grade => [grade, { bunches: 0, stems: 0 }])) }]));
   for (const row of exportStocks) if (result[row.color]) result[row.color].grades[exportGrade].bunches = Number(row.bunches);
   for (const lot of lots) {
@@ -122,6 +123,9 @@ function summarize(lots, exportStocks = []) {
     if (!color || !result[color].grades[lot.gradeCm]) continue;
     result[color].grades[lot.gradeCm].bunches += lot.bunches;
     result[color].grades[lot.gradeCm].stems += lot.stems;
+  }
+  for (const row of manualGranel) {
+    if (result[row.color]) result[row.color].grades['BAJAS GRANEL'].bunches += Number(row.bunches);
   }
   for (const color of assortedColors) {
     for (const grade of grades) {
@@ -142,9 +146,28 @@ async function exportStockRows(connection = pool) {
   `, [exportGrade]);
   return rows.map(row => ({ color: row.color, bunches: Number(row.bunches), used: Number(row.used), available: Math.max(0, Number(row.bunches) - Number(row.used)) }));
 }
+async function manualGranelRows(connection = pool) {
+  const real = summarize(await listInventory(connection));
+  const { rows } = await connection.query('SELECT color,bunches,baseline_real FROM portal_granel_manual_stock');
+  const byColor = new Map(rows.map(row => [row.color, row]));
+  return regularColors.map(color => {
+    const saved = byColor.get(color);
+    const physical = real.find(row => row.color === color)?.grades['BAJAS GRANEL'].bunches || 0;
+    const manual = Number(saved?.bunches || 0);
+    const baseline = Number(saved?.baseline_real ?? physical);
+    const balance = manualBalance(manual, baseline, physical);
+    return { color, real: physical, manual, visibleManual: balance.visibleManual, newlyRegistered: balance.pendingReconciliation };
+  });
+}
 async function availability(connection = pool, excludeOrderId = null) {
   const lots = await listInventory(connection);
   const exportStocks = await exportStockRows(connection);
+  const { rows: manualRows } = await connection.query('SELECT color,bunches,baseline_real FROM portal_granel_manual_stock');
+  const physical = summarize(lots);
+  const manualGranel = manualRows.map(row => ({
+    color: row.color,
+    bunches: manualBalance(Number(row.bunches), Number(row.baseline_real), physical.find(item => item.color === row.color)?.grades['BAJAS GRANEL'].bunches || 0).visibleManual
+  }));
   const { rows: reservations } = await connection.query(`
     SELECT r.color,r.grade,SUM(r.bunches)::int AS bunches
     FROM portal_inventory_reservations r JOIN portal_orders o ON o.id=r.order_id
@@ -152,7 +175,7 @@ async function availability(connection = pool, excludeOrderId = null) {
       AND ($1::bigint IS NULL OR o.id<>$1)
     GROUP BY r.color,r.grade
   `, [excludeOrderId, exportGrade]);
-  const catalog = applyReservations(summarize(lots, exportStocks), reservations, assortedColors);
+  const catalog = applyReservations(summarize(lots, exportStocks, manualGranel), reservations, assortedColors);
   const { rows: reductions } = await connection.query('SELECT color,grade,bunches FROM portal_visible_reductions');
   return applyVisibleReduction(catalog, reductions, assortedColors);
 }
@@ -449,6 +472,15 @@ async function init() {
     CREATE TABLE IF NOT EXISTS portal_export_stock (
       color VARCHAR(40) PRIMARY KEY, bunches INTEGER NOT NULL CHECK (bunches >= 0),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS portal_granel_manual_stock (
+      color VARCHAR(40) PRIMARY KEY, bunches INTEGER NOT NULL CHECK (bunches >= 0),
+      baseline_real INTEGER NOT NULL DEFAULT 0 CHECK (baseline_real >= 0),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS portal_granel_manual_dispatch (
+      order_id BIGINT NOT NULL, color VARCHAR(40) NOT NULL,
+      bunches INTEGER NOT NULL CHECK (bunches > 0), PRIMARY KEY (order_id,color)
     );
     CREATE TABLE IF NOT EXISTS portal_visible_reductions (
       color VARCHAR(40) NOT NULL, grade VARCHAR(40) NOT NULL,
@@ -807,6 +839,67 @@ app.get('/api/admin/export-stock', auth('admin'), async (_req, res) => {
   try { res.json({ stocks: await exportStockRows() }); }
   catch (error) { fail(res, error, 500); }
 });
+app.get('/api/admin/granel-manual-stock', auth('admin'), async (_req, res) => {
+  try { res.json({ stocks: await manualGranelRows() }); }
+  catch (error) { fail(res, error, 500); }
+});
+app.put('/api/admin/granel-manual-stock', auth('admin'), async (req, res) => {
+  const color = norm(req.body.color), manual = Number(req.body.manual);
+  if (!regularColors.includes(color) || !Number.isSafeInteger(manual) || manual < 0 || manual > 1000000) {
+    return res.status(400).json({ error: 'Selecciona un color y una cantidad válida de ramos sin registrar.' });
+  }
+  const connection = await pool.connect();
+  try {
+    await connection.query('BEGIN');
+    await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const current = (await manualGranelRows(connection)).find(row => row.color === color);
+    await connection.query(`INSERT INTO portal_granel_manual_stock(color,bunches,baseline_real)
+      VALUES($1,$2,$3) ON CONFLICT (color) DO UPDATE SET bunches=EXCLUDED.bunches,updated_at=NOW()`,
+      [color, manual, current.real]);
+    await connection.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ color, manual });
+  } catch (error) { await connection.query('ROLLBACK'); fail(res, error, 500); }
+  finally { connection.release(); }
+});
+app.post('/api/admin/granel-manual-stock/reconcile', auth('admin'), async (req, res) => {
+  const color = norm(req.body.color), bunches = Number(req.body.bunches);
+  if (!regularColors.includes(color) || !Number.isSafeInteger(bunches) || bunches < 1 || bunches > 1000000) {
+    return res.status(400).json({ error: 'Selecciona un color y una cantidad válida para conciliar.' });
+  }
+  const connection = await pool.connect();
+  try {
+    await connection.query('BEGIN');
+    await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const current = (await manualGranelRows(connection)).find(row => row.color === color);
+    if (bunches > current.manual) throw new Error('La cantidad supera los ramos cargados manualmente.');
+    if (bunches > current.newlyRegistered) throw new Error('Aún no aparecen suficientes ramos nuevos de este color en el inventario real. Actualiza el inventario y comprueba el registro.');
+    await connection.query(`UPDATE portal_granel_manual_stock
+      SET bunches=bunches-$2,baseline_real=baseline_real+$2,updated_at=NOW() WHERE color=$1`, [color, bunches]);
+    await connection.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ color, reconciled: bunches, manual: current.manual - bunches });
+  } catch (error) { await connection.query('ROLLBACK'); fail(res, error, 500); }
+  finally { connection.release(); }
+});
+app.post('/api/admin/granel-manual-stock/new-real', auth('admin'), async (req, res) => {
+  const color = norm(req.body.color), bunches = Number(req.body.bunches);
+  if (!regularColors.includes(color) || !Number.isSafeInteger(bunches) || bunches < 1 || bunches > 1000000) {
+    return res.status(400).json({ error: 'Selecciona un color y una cantidad válida de flor nueva.' });
+  }
+  const connection = await pool.connect();
+  try {
+    await connection.query('BEGIN');
+    await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
+    const current = (await manualGranelRows(connection)).find(row => row.color === color);
+    if (bunches > current.newlyRegistered) throw new Error('La cantidad supera los nuevos registros pendientes de clasificar.');
+    await connection.query('UPDATE portal_granel_manual_stock SET baseline_real=baseline_real+$1,updated_at=NOW() WHERE color=$2', [bunches, color]);
+    await connection.query('COMMIT');
+    broadcastCatalogChanged();
+    res.json({ color, additionalReal: bunches });
+  } catch (error) { await connection.query('ROLLBACK'); fail(res, error, 500); }
+  finally { connection.release(); }
+});
 app.put('/api/admin/export-stock', auth('admin'), async (req, res) => {
   const color = norm(req.body.color);
   const available = Number(req.body.available);
@@ -842,8 +935,13 @@ app.get('/api/admin/inventory', auth('admin'), async (_req, res) => {
       ORDER BY o.id DESC
     `);
     const { rows: reductions } = await client.query('SELECT color,grade,bunches FROM portal_visible_reductions');
+    const { rows: manualRows } = await client.query('SELECT color,bunches,baseline_real FROM portal_granel_manual_stock');
+    const manual = manualRows.map(row => ({
+      color: row.color,
+      bunches: manualBalance(Number(row.bunches), Number(row.baseline_real), root.find(item => item.color === row.color)?.grades['BAJAS GRANEL'].bunches || 0).visibleManual
+    }));
     await client.query('COMMIT');
-    const inventory = buildInventoryOverview(root, reservations, roseGrades, assortedColor, reductions);
+    const inventory = buildInventoryOverview(root, reservations, roseGrades, assortedColor, reductions, manual);
     res.json({ inventory, reductions, updatedAt: new Date().toISOString() });
   } catch (error) { await client.query('ROLLBACK'); fail(res, error, 500); }
   finally { client.release(); }
@@ -1017,6 +1115,14 @@ app.post('/api/admin/orders/:id/dispatch', auth('admin'), async (req, res) => {
     const { rows } = await client.query('SELECT status,modifications_locked FROM portal_orders WHERE id=$1 FOR UPDATE', [id]);
     if (!rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Pedido no encontrado.' }); }
     if (rows[0].status !== 'APROBADO') { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Solo se puede despachar manualmente un pedido aprobado.' }); }
+    const { rows: granelItems } = await client.query("SELECT color,SUM(bunches)::int AS bunches FROM portal_inventory_reservations WHERE order_id=$1 AND grade='BAJAS GRANEL' GROUP BY color", [id]);
+    const manualByColor = new Map((await manualGranelRows(client)).map(row => [row.color, row.visibleManual]));
+    for (const item of granelItems) {
+      const consumed = Math.min(Number(item.bunches), manualByColor.get(item.color) || 0);
+      if (!consumed) continue;
+      await client.query('UPDATE portal_granel_manual_stock SET bunches=bunches-$1,updated_at=NOW() WHERE color=$2', [consumed, item.color]);
+      await client.query('INSERT INTO portal_granel_manual_dispatch(order_id,color,bunches) VALUES($1,$2,$3)', [id, item.color, consumed]);
+    }
     await client.query(`UPDATE portal_orders SET status='DESPACHADO_MANUAL',manual_dispatch_prior_locked=modifications_locked,
       modifications_locked=TRUE,updated_at=NOW() WHERE id=$1`, [id]);
     await client.query('COMMIT');
@@ -1034,6 +1140,9 @@ app.post('/api/admin/orders/:id/undo-dispatch', auth('admin'), async (req, res) 
     const { rows } = await client.query('SELECT status FROM portal_orders WHERE id=$1 FOR UPDATE', [id]);
     if (!rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Pedido no encontrado.' }); }
     if (rows[0].status !== 'DESPACHADO_MANUAL') { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Este pedido no tiene un despacho manual para revertir.' }); }
+    const { rows: consumedGranel } = await client.query('SELECT color,bunches FROM portal_granel_manual_dispatch WHERE order_id=$1', [id]);
+    for (const item of consumedGranel) await client.query('UPDATE portal_granel_manual_stock SET bunches=bunches+$1,updated_at=NOW() WHERE color=$2', [item.bunches, item.color]);
+    await client.query('DELETE FROM portal_granel_manual_dispatch WHERE order_id=$1', [id]);
     await client.query(`UPDATE portal_orders SET status='APROBADO',modifications_locked=COALESCE(manual_dispatch_prior_locked,FALSE),
       manual_dispatch_prior_locked=NULL,updated_at=NOW() WHERE id=$1`, [id]);
     await client.query('COMMIT');

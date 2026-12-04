@@ -8,7 +8,7 @@ const unit = (grade, quantity) => grade === 'EUCALIPTO' ? `${quantity} ${quantit
 let myOrders = [], editingOrder = null;
 let priceFormDirty = false;
 function showAdminView(view) {
-  const selected = ['orders', 'recurring', 'inventory', 'prices', 'customers', 'export'].includes(view) ? view : 'orders';
+  const selected = ['orders', 'recurring', 'inventory', 'granel', 'prices', 'customers', 'export'].includes(view) ? view : 'orders';
   document.querySelectorAll('[data-admin-view]').forEach(button => {
     if (button.dataset.adminView === selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -40,7 +40,7 @@ function updatePickupHours() {
 }
 $('pickup-date').addEventListener('change', updatePickupHours);
 $('pickup-date').addEventListener('click', event => { try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); } });
-let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', salesPaused = false, adminCustomers = [], adminInventory = [], adminVisibleReductions = [], adminExportStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
+let role = null, catalog = [], prices = {}, cart = new Map(), lastOrderId = null, automaticWhatsApp = false, previewMode = false, pricingPolicy = '', salesPaused = false, adminCustomers = [], adminInventory = [], adminVisibleReductions = [], adminExportStock = [], adminGranelStock = [], recurringRules = [], recurringDraft = [], catalogEvents = null, ordering = false;
 updatePickupHours();
 async function api(url, options = {}) { const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } }); const body = await res.json(); if (!res.ok) { const error = new Error(body.error || 'No se pudo completar la solicitud.'); error.status = res.status; throw error; } return body; }
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -350,17 +350,17 @@ function renderAdminInventory() {
   const container = $('admin-inventory');
   const openCells = new Set([...container.querySelectorAll('details[open]')].map(details => details.dataset.cell));
   const grade = $('inventory-grade').value;
-  const cells = adminInventory.filter(cell => (!grade || cell.grade === grade) && (cell.real || cell.pending || cell.approved || cell.hidden));
+  const cells = adminInventory.filter(cell => (!grade || cell.grade === grade) && (cell.real || cell.manual || cell.pending || cell.approved || cell.hidden));
   const totals = cells.reduce((sum, cell) => {
-    for (const key of ['real', 'pending', 'approved', 'hidden', 'available', 'shortage']) sum[key] += Number(cell[key] ?? 0);
+    for (const key of ['real', 'manual', 'pending', 'approved', 'hidden', 'available', 'shortage']) sum[key] += Number(cell[key] ?? 0);
     return sum;
-  }, { real: 0, pending: 0, approved: 0, hidden: 0, available: 0, shortage: 0 });
-  $('inventory-summary').innerHTML = `<strong>Inventario real: ${totals.real}</strong><span>Pendientes: ${totals.pending}</span><span>Aprobados: ${totals.approved}</span><span>Ocultos en ventas: ${totals.hidden}</span><strong>Disponible: ${totals.available}</strong>${totals.shortage ? `<strong class="inventory-shortage">Faltan ${totals.shortage} ramos para cubrir pedidos pendientes y aprobados</strong>` : ''}`;
+  }, { real: 0, manual: 0, pending: 0, approved: 0, hidden: 0, available: 0, shortage: 0 });
+  $('inventory-summary').innerHTML = `<strong>Inventario real: ${totals.real}</strong><span>Bajas granel sin registrar: ${totals.manual}</span><span>Pendientes: ${totals.pending}</span><span>Aprobados: ${totals.approved}</span><span>Ocultos en ventas: ${totals.hidden}</span><strong>Disponible: ${totals.available}</strong>${totals.shortage ? `<strong class="inventory-shortage">Faltan ${totals.shortage} ramos para cubrir pedidos pendientes y aprobados</strong>` : ''}`;
   cells.sort((a, b) => gradeOrder.indexOf(a.grade) - gradeOrder.indexOf(b.grade) || Object.keys(swatches).indexOf(a.color) - Object.keys(swatches).indexOf(b.color));
   container.innerHTML = cells.map(cell => {
     const cellKey = `${cell.color}|${cell.grade}`;
     const activeOrders = cell.orders.filter(order => ['PENDIENTE', 'APROBADO'].includes(order.status));
-    return `<article class="inventory-card ${cell.shortage ? 'inventory-card--shortage' : ''}" style="--inventory-color:${swatches[cell.color] || '#5f8c70'}"><h3>${esc(cell.color)}<small>${esc(gradeNames[cell.grade] || cell.grade)}</small></h3><div class="inventory-figures"><span>Real<strong>${cell.real}</strong></span><span>Pendientes<strong>${cell.pending}</strong></span><span>Aprobados<strong>${cell.approved}</strong></span><span>Ocultos<strong>${cell.hidden || 0}</strong></span><span>Disponible<strong>${cell.available}</strong></span></div>${cell.shortage ? `<p class="inventory-shortage">Faltan ${cell.shortage} ramos para cubrir pedidos pendientes y aprobados.</p>` : ''}${activeOrders.length ? `<details data-cell="${esc(cellKey)}" ${openCells.has(cellKey) ? 'open' : ''}><summary>Ver ${activeOrders.length} pedido${activeOrders.length === 1 ? '' : 's'}</summary><ul>${activeOrders.map(order => `<li><strong>#${esc(order.id)}</strong> · ${esc(order.name)} · ${order.bunches} ramos · ${esc(order.status.toLowerCase())}</li>`).join('')}</ul></details>` : ''}</article>`;
+    return `<article class="inventory-card ${cell.shortage ? 'inventory-card--shortage' : ''}" style="--inventory-color:${swatches[cell.color] || '#5f8c70'}"><h3>${esc(cell.color)}<small>${esc(gradeNames[cell.grade] || cell.grade)}</small></h3><div class="inventory-figures"><span>Real<strong>${cell.real}</strong></span>${cell.grade === 'BAJAS GRANEL' ? `<span>Sin registrar<strong>${cell.manual || 0}</strong></span>` : ''}<span>Pendientes<strong>${cell.pending}</strong></span><span>Aprobados<strong>${cell.approved}</strong></span><span>Ocultos<strong>${cell.hidden || 0}</strong></span><span>Disponible<strong>${cell.available}</strong></span></div>${cell.shortage ? `<p class="inventory-shortage">Faltan ${cell.shortage} ramos para cubrir pedidos pendientes y aprobados.</p>` : ''}${activeOrders.length ? `<details data-cell="${esc(cellKey)}" ${openCells.has(cellKey) ? 'open' : ''}><summary>Ver ${activeOrders.length} pedido${activeOrders.length === 1 ? '' : 's'}</summary><ul>${activeOrders.map(order => `<li><strong>#${esc(order.id)}</strong> · ${esc(order.name)} · ${order.bunches} ramos · ${esc(order.status.toLowerCase())}</li>`).join('')}</ul></details>` : ''}</article>`;
   }).join('') || '<p>No hay ramos ni reservas para este grado.</p>';
 }
 function visibleStockSelection() {
@@ -449,7 +449,22 @@ async function loadAdmin() {
   renderCustomers(data.customers);
   await loadRecurringRules().catch(error => { $('recurring-message').textContent = `No se pudieron cargar las programaciones: ${error.message}`; });
   await loadExportStock().catch(error => { $('export-stock-message').textContent = `No se pudieron cargar las existencias: ${error.message}`; });
+  await loadGranelStock().catch(error => { $('granel-stock-message').textContent = `No se pudo cargar Bajas granel: ${error.message}`; });
   await loadAdminInventory().catch(error => { $('inventory-summary').textContent = `No se pudo cargar el inventario: ${error.message}`; });
+}
+async function loadGranelStock() {
+  adminGranelStock = (await api('/api/admin/granel-manual-stock')).stocks;
+  const summary = $('granel-stock-summary');
+  summary.innerHTML = adminGranelStock.map(row => `<div><strong>${esc(row.color)}</strong><span>Real: ${row.real} · Carga manual: ${row.manual} · Visible de la carga: ${row.visibleManual}${row.newlyRegistered ? ` · Por conciliar: ${row.newlyRegistered}` : ''}</span></div>`).join('');
+  for (const id of ['granel-stock-color', 'granel-reconcile-color']) {
+    const select = $(id), previous = select.value;
+    select.replaceChildren(...adminGranelStock.map(row => new Option(row.color, row.color)));
+    select.value = adminGranelStock.some(row => row.color === previous) ? previous : adminGranelStock[0]?.color || '';
+  }
+  if (!$('granel-stock-form').contains(document.activeElement)) {
+    $('granel-stock-manual').value = adminGranelStock.find(row => row.color === $('granel-stock-color').value)?.manual ?? 0;
+  }
+  $('granel-reconcile-bunches').max = adminGranelStock.find(row => row.color === $('granel-reconcile-color').value)?.newlyRegistered || 0;
 }
 async function loadExportStock() {
   const data = await api('/api/admin/export-stock');
@@ -613,6 +628,58 @@ $('export-stock-form').addEventListener('submit', async event => {
     form.elements.available.blur();
     await loadExportStock();
   } catch (error) { message.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('granel-stock-color').addEventListener('change', event => {
+  $('granel-stock-manual').value = adminGranelStock.find(row => row.color === event.target.value)?.manual ?? 0;
+});
+$('granel-reconcile-color').addEventListener('change', event => {
+  $('granel-reconcile-bunches').value = '';
+  $('granel-reconcile-bunches').max = adminGranelStock.find(row => row.color === event.target.value)?.newlyRegistered || 0;
+});
+$('granel-stock-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const color = form.elements.color.value, manual = Number(form.elements.manual.value);
+    await api('/api/admin/granel-manual-stock', { method: 'PUT', body: JSON.stringify({ color, manual }) });
+    $('granel-stock-message').textContent = `${color}: ${manual} ramos sin registrar guardados. Las reservas se descuentan aparte.`;
+    form.elements.manual.blur();
+    await loadGranelStock();
+    await loadAdminInventory();
+  } catch (error) { $('granel-stock-message').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('granel-reconcile-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('button[type="submit"]');
+  const color = form.elements.color.value, bunches = Number(form.elements.bunches.value);
+  if (!confirm(`¿Confirmas que ${bunches} ramos de ${color} · Bajas granel ya se registraron en el inventario real? Se restarán de la carga manual.`)) return;
+  button.disabled = true;
+  try {
+    await api('/api/admin/granel-manual-stock/reconcile', { method: 'POST', body: JSON.stringify({ color, bunches }) });
+    $('granel-reconcile-message').textContent = `${bunches} ramos conciliados. El inventario principal y los pedidos no cambiaron.`;
+    form.elements.bunches.value = '';
+    await loadGranelStock();
+    await loadAdminInventory();
+  } catch (error) { $('granel-reconcile-message').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('granel-reconcile-form').insertAdjacentHTML('afterend', '<button id="granel-new-real" class="secondary" type="button">Es flor nueva, sumar al disponible</button>');
+$('granel-new-real').addEventListener('click', async event => {
+  const button = event.currentTarget, color = $('granel-reconcile-color').value;
+  const bunches = Number($('granel-reconcile-bunches').value);
+  if (!Number.isSafeInteger(bunches) || bunches < 1) { $('granel-reconcile-message').textContent = 'Indica primero cuántos ramos nuevos registraste.'; return; }
+  if (!confirm(`¿Confirmas que ${bunches} ramos de ${color} son flor nueva y distinta de la carga manual? Se sumarán a lo disponible.`)) return;
+  button.disabled = true;
+  try {
+    await api('/api/admin/granel-manual-stock/new-real', { method: 'POST', body: JSON.stringify({ color, bunches }) });
+    $('granel-reconcile-message').textContent = `${bunches} ramos reales nuevos añadidos al disponible. La carga manual sigue igual.`;
+    $('granel-reconcile-bunches').value = '';
+    await loadGranelStock();
+    await loadAdminInventory();
+  } catch (error) { $('granel-reconcile-message').textContent = error.message; }
   finally { button.disabled = false; }
 });
 $('customer-form').addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/admin/customers',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))}); e.target.reset(); $('customer-message').textContent='Cliente creado. Comparte sus datos de acceso por privado.'; await loadAdmin(); } catch(err) { $('customer-message').textContent=err.message; } });

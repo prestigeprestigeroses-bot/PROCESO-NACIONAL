@@ -29,7 +29,7 @@ test('muestra inventario real, reservas por pedido y faltante sin duplicar color
   const result = buildInventoryOverview(root, reservations, grades, 'COLORES SURTIDOS');
   assert.equal(result.length, 1);
   assert.deepEqual(result[0], {
-    color: 'ROJOS', grade: 'NACIONAL', real: 29, pending: 10, approved: 23, dispatched: 0,
+    color: 'ROJOS', grade: 'NACIONAL', real: 29, manual: 0, pending: 10, approved: 23, dispatched: 0,
     available: 0, shortage: 4,
     orders: [
       { id: 30, name: 'Cliente A', status: 'APROBADO', bunches: 1 },
@@ -37,6 +37,16 @@ test('muestra inventario real, reservas por pedido y faltante sin duplicar color
       { id: 33, name: 'Cliente C', status: 'PENDIENTE', bunches: 10 }
     ]
   });
+});
+
+test('Bajas granel muestra la carga sin registrar separada del inventario real', () => {
+  const root = [{ color: 'BLANCOS', grades: { 'BAJAS GRANEL': { bunches: 0 } } }];
+  const reservations = [{ order_id: 90, name: 'Cliente', status: 'APROBADO', color: 'BLANCOS', grade: 'BAJAS GRANEL', bunches: 12 }];
+  const [cell] = buildInventoryOverview(root, reservations, ['BAJAS GRANEL'], 'COLORES SURTIDOS', [], [{ color: 'BLANCOS', bunches: 100 }]);
+  assert.equal(cell.real, 0);
+  assert.equal(cell.manual, 100);
+  assert.equal(cell.approved, 12);
+  assert.equal(cell.available, 88);
 });
 
 test('un despacho ya descontado del inventario real no reduce de nuevo lo disponible', () => {
