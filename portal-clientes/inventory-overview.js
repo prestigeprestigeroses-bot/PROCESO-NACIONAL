@@ -4,7 +4,7 @@ function buildInventoryOverview(root, reservations, grades, assortedColor, reduc
     if (row.color === assortedColor || row.color === 'EUCALIPTO') continue;
     for (const grade of grades) {
       if (grade === 'EXPORTACION GRANEL' || grade === 'EUCALIPTO') continue;
-      cells.set(`${row.color}|${grade}`, { color: row.color, grade, real: Number(row.grades[grade].bunches), manual: 0, pending: 0, approved: 0, dispatched: 0, orders: [] });
+      cells.set(`${row.color}|${grade}`, { color: row.color, grade, real: Number(row.grades[grade].bunches), manual: 0, manualActive: false, pending: 0, approved: 0, dispatched: 0, orders: [] });
     }
   }
   for (const reservation of reservations) {
@@ -22,11 +22,11 @@ function buildInventoryOverview(root, reservations, grades, assortedColor, reduc
   }
   for (const stock of manualStock) {
     const cell = cells.get(`${stock.color}|BAJAS GRANEL`);
-    if (cell) cell.manual = Number(stock.bunches);
+    if (cell && stock.active) { cell.manual = Number(stock.bunches); cell.manualActive = true; }
   }
-  return [...cells.values()].filter(cell => cell.real || cell.manual || cell.pending || cell.approved || cell.dispatched || cell.hidden).map(cell => ({
-    ...cell, ...(cell.hidden ? { hidden: cell.hidden } : {}), available: Math.max(0, cell.real + cell.manual - cell.pending - cell.approved - (cell.hidden || 0)),
-    shortage: Math.max(0, cell.pending + cell.approved - cell.real - cell.manual)
+  return [...cells.values()].filter(cell => cell.real || cell.manualActive || cell.pending || cell.approved || cell.dispatched || cell.hidden).map(cell => ({
+    ...cell, ...(cell.hidden ? { hidden: cell.hidden } : {}), available: Math.max(0, (cell.manualActive ? cell.manual : cell.real) - cell.pending - cell.approved - (cell.hidden || 0)),
+    shortage: Math.max(0, cell.pending + cell.approved - (cell.manualActive ? cell.manual : cell.real))
   }));
 }
 

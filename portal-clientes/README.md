@@ -101,11 +101,11 @@ Varias programaciones del mismo cliente para la misma fecha se vinculan al mismo
 
 ## Límites actuales
 
-### Bajas granel sin registrar
+### Disponibilidad manual de Bajas granel
 
-En **Administrador → Bajas granel sin registrar** se pueden cargar ramos físicos por color que aún no tienen escaneo. El portal suma esa carga a Bajas granel real y descuenta las reservas activas; cancelar un pedido devuelve la reserva. Esta carga no crea escaneos ni existencias en el inventario principal y no sustituye el registro de variedades para una remisión.
+En **Administrador → Bajas granel** se indica por color cuántos ramos se quieren mostrar disponibles ahora. Mientras ese control manual esté activo, reemplaza la cifra registrada para ese color y grado; no se suma a ella. Al guardar, el sistema conserva las reservas y ajustes ya existentes, por lo que el número escrito es el disponible inmediato. Los nuevos pedidos reducen lo disponible y cancelarlos libera su reserva.
 
-Si aumenta el inventario real de un color después de la carga manual, el portal retiene provisionalmente ese aumento de la parte manual para no ofrecer los mismos ramos dos veces. Cuando se trate de la misma flor, use **Conciliar** e indique cuántos ramos se registraron. Si se trata de flor nueva y distinta, use **Es flor nueva, sumar al disponible**; la carga manual se conserva. El sistema no puede identificar automáticamente el origen físico de un escaneo. El despacho manual consume los ramos de esta carga que correspondan a Bajas granel; revertirlo los devuelve.
+Cuando se quita el control manual de un color, el portal vuelve a mostrar solo el inventario real registrado, menos las reservas y ajustes activos. Los escaneos del inventario principal nunca se modifican desde este control. Si los pedidos activos superan lo registrado al quitarlo, se mostrará un faltante. El despacho manual reduce la cifra manual y revertirlo la restaura.
 
 - Sin cuenta de WhatsApp Business Platform, número remitente, plantilla de aviso al administrador, plantilla de confirmación al cliente y dirección pública HTTPS, no se pueden registrar pedidos nuevos. Los botones y el webhook solo se usan con avisos pendientes anteriores.
 - El pedido aprobado **no crea una remisión ni descuenta el inventario real**. Mantiene una reserva que reduce la disponibilidad visible en el portal. Al rechazar un pedido pendiente o cancelar uno aprobado, se elimina su reserva. El personal puede terminarlo mediante una remisión en el programa principal o mediante un despacho manual en el portal.

@@ -1,7 +1,9 @@
-function manualBalance(manual, baselineReal, currentReal) {
-  const registeredSinceBaseline = Math.max(0, currentReal - baselineReal);
-  const pendingReconciliation = Math.min(manual, registeredSinceBaseline);
-  return { pendingReconciliation, visibleManual: manual - pendingReconciliation };
+function granelStock(real, manual, active) {
+  return active ? manual : real;
 }
 
-module.exports = { manualBalance };
+function targetStock(available, reserved, hidden) {
+  return available + reserved + hidden;
+}
+
+module.exports = { granelStock, targetStock };
