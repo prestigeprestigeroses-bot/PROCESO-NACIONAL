@@ -468,6 +468,14 @@ function linkedOrderVarieties(item) {
   return [...groups.values()].sort((a, b) => a.variety.localeCompare(b.variety));
 }
 
+function linkedOrderAssignedLines(item) {
+  return state.lines.map((line, index) => ({ line, index })).filter(({ line }) => {
+    if (line.isDonation || line.gradeCm !== item.grade) return false;
+    const color = state.portalPrices.colors?.[clientKey(line.variety)];
+    return item.color === 'COLORES SURTIDOS' ? Boolean(color && color !== 'ROJOS') : color === item.color;
+  });
+}
+
 function renderLinkedOrderGuide() {
   const guide = $('#linked-order-guide');
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
@@ -475,6 +483,7 @@ function renderLinkedOrderGuide() {
   if (!order) { guide.replaceChildren(); return; }
   const selected = new Map([...guide.querySelectorAll('select[data-guide-index]')].map(select => [select.dataset.guideIndex, select.value]));
   const quantities = new Map([...guide.querySelectorAll('input[data-guide-index]')].map(input => [input.dataset.guideIndex, input.value]));
+  const openEditors = new Set([...guide.querySelectorAll('details[data-guide-editor][open]')].map(editor => editor.dataset.guideEditor));
   const missing = linkedOrderProgress(order);
   const remaining = missing.reduce((sum, value) => sum + value, 0);
   guide.innerHTML = `<div class="linked-order-guide-head"><div><strong>Completa el pedido #${number(order.id)}</strong><p>Selecciona las variedades que entregarás en cada color y categoría.</p></div><span class="linked-order-guide-count ${remaining ? '' : 'is-complete'}">${remaining ? `${bunchLabel(remaining)} por asignar` : 'Pedido completo'}</span></div><div class="linked-order-guide-rows">${order.items.map((item, index) => {
@@ -482,8 +491,17 @@ function renderLinkedOrderGuide() {
     const label = `${item.color} · ${portalGradeNames[item.grade] || item.grade}`;
     if (!['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL'].includes(item.grade)) return `<div class="linked-order-guide-row"><div><strong>${escapeHtml(label)}</strong><span>${bunchLabel(item.bunches)} pedidos · ${pending ? `${bunchLabel(pending)} pendientes` : 'Completo'}</span></div><p>Agrega este producto en la sección ${item.grade === 'EUCALIPTO' ? 'Eucalipto' : 'Ramos de exportación'} de abajo.</p></div>`;
     const options = linkedOrderVarieties(item);
+    const assigned = linkedOrderAssignedLines(item);
     const previous = selected.get(String(index));
-    return `<div class="linked-order-guide-row ${pending ? '' : 'is-complete'}"><div><strong>${escapeHtml(label)}</strong><span>${bunchLabel(item.bunches)} pedidos · ${pending ? `${bunchLabel(pending)} pendientes` : 'Completo'}</span></div>${pending ? `<div class="linked-order-guide-controls"><select aria-label="Variedad para ${escapeHtml(label)}" data-guide-index="${index}"><option value="">Elige variedad</option>${options.map(option => `<option value="${escapeHtml(option.key)}" data-available="${option.available}" ${option.key === previous ? 'selected' : ''}>${escapeHtml(option.variety)}${item.color === 'COLORES SURTIDOS' ? ` · ${escapeHtml(option.color)}` : ''} · ${number(option.available)} disponibles</option>`).join('')}</select><input type="number" min="1" max="${pending}" step="1" value="${escapeHtml(quantities.get(String(index)) || Math.min(pending, 1))}" aria-label="Ramos de ${escapeHtml(label)}" data-guide-index="${index}"><button type="button" class="button button--dark" data-guide-add="${index}" ${options.length ? '' : 'disabled'}>Agregar</button></div>${options.length ? '' : '<small>Sin variedades registradas disponibles en esta categoría.</small>'}` : ''}</div>`;
+    const status = `${bunchLabel(item.bunches)} pedidos · ${pending ? `${bunchLabel(pending)} pendientes` : 'Completo'}`;
+    const heading = assigned.length ? `<details class="linked-order-guide-editor" data-guide-editor="${index}" ${openEditors.has(String(index)) ? 'open' : ''}><summary><strong>${escapeHtml(label)}</strong><span>${status} · <b>Modificar cantidad</b></span></summary><div class="linked-order-guide-assigned">${assigned.map(({ line, index: lineIndex }) => {
+      const source = state.inventory.find(row => row.key === (line.sourceKey || line.key));
+      const usedByOthers = state.lines.filter((row, rowIndex) => rowIndex !== lineIndex && (row.sourceKey || row.key) === (line.sourceKey || line.key)).reduce((sum, row) => sum + Number(row.bunches), 0);
+      const stockMax = Math.max(0, Number(source?.bunches ?? line.bunches) - usedByOthers);
+      const max = Math.max(Number(line.bunches), Math.min(stockMax, Number(line.bunches) + pending));
+      return `<div class="linked-order-guide-assigned-row"><div><strong>${escapeHtml(line.variety)}</strong><small>${line.date ? inventoryDate(line.date) + ' · ' : ''}${number(line.stemsPerBunch)} tallos por ramo</small></div><input type="number" min="0" max="${max}" step="1" value="${line.bunches}" data-guide-quantity="${lineIndex}" aria-label="Ramos de ${escapeHtml(line.variety)}; cero para quitar"><button type="button" class="small-button" data-guide-update="${lineIndex}" data-guide-item="${index}">Guardar</button></div>`;
+    }).join('')}</div><small>Escribe 0 y guarda para quitar una variedad.</small></details>` : `<div class="linked-order-guide-title"><strong>${escapeHtml(label)}</strong><span>${status}</span></div>`;
+    return `<div class="linked-order-guide-row ${pending ? '' : 'is-complete'}">${heading}${pending ? `<div class="linked-order-guide-controls"><select aria-label="Variedad para ${escapeHtml(label)}" data-guide-index="${index}"><option value="">Elige variedad</option>${options.map(option => `<option value="${escapeHtml(option.key)}" data-available="${option.available}" ${option.key === previous ? 'selected' : ''}>${escapeHtml(option.variety)}${item.color === 'COLORES SURTIDOS' ? ` · ${escapeHtml(option.color)}` : ''} · ${number(option.available)} disponibles</option>`).join('')}</select><input type="number" min="1" max="${pending}" step="1" value="${escapeHtml(quantities.get(String(index)) || Math.min(pending, 1))}" aria-label="Ramos de ${escapeHtml(label)}" data-guide-index="${index}"><button type="button" class="button button--dark" data-guide-add="${index}" ${options.length ? '' : 'disabled'}>Agregar</button></div>${options.length ? '' : '<small>Sin variedades registradas disponibles en esta categoría.</small>'}` : ''}</div>`;
   }).join('')}</div><p id="linked-order-guide-error" class="inline-error" role="alert"></p>`;
 }
 
@@ -1073,6 +1091,35 @@ $('#portal-order-id').addEventListener('change', () => {
   renderLines();
 });
 $('#linked-order-guide').addEventListener('click', event => {
+  const update = event.target.closest('[data-guide-update]');
+  if (update) {
+    const lineIndex = Number(update.dataset.guideUpdate);
+    const itemIndex = Number(update.dataset.guideItem);
+    const line = state.lines[lineIndex];
+    const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
+    const item = order?.items[itemIndex];
+    const input = update.closest('.linked-order-guide-assigned-row')?.querySelector('input[data-guide-quantity]');
+    const quantity = Number(input?.value);
+    const error = $('#linked-order-guide-error');
+    error.textContent = '';
+    if (!line || !item || !Number.isSafeInteger(quantity) || quantity < 0) { error.textContent = 'Ingresa una cantidad válida de ramos.'; return; }
+    const sourceKey = line.sourceKey || line.key;
+    const source = state.inventory.find(row => row.key === sourceKey);
+    const usedByOthers = state.lines.filter((row, index) => index !== lineIndex && (row.sourceKey || row.key) === sourceKey).reduce((sum, row) => sum + Number(row.bunches), 0);
+    const stockMax = Math.max(0, Number(source?.bunches ?? line.bunches) - usedByOthers);
+    const orderMax = Number(line.bunches) + linkedOrderProgress(order)[itemIndex];
+    if (quantity > stockMax) { error.textContent = `Solo quedan ${stockMax} ramos de esta variedad en el inventario.`; return; }
+    if (quantity > orderMax) { error.textContent = `Para esta categoría puedes asignar hasta ${orderMax} ramos de esta variedad.`; return; }
+    if (quantity === 0) state.lines.splice(lineIndex, 1);
+    else {
+      line.bunches = quantity;
+      line.stems = quantity * Number(line.stemsPerBunch);
+      line.subtotal = line.isDonation ? 0 : quantity * Number(line.unitPriceBunch);
+    }
+    renderVarietyOptions();
+    renderLines();
+    return;
+  }
   const button = event.target.closest('[data-guide-add]');
   if (!button) return;
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
