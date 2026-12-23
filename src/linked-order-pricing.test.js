@@ -43,3 +43,23 @@ test('Eucalipto usa el precio por tallo guardado en ventas', () => {
   assert.equal(priced[0].unitPriceStem, 700);
   assert.equal(priced[0].subtotal, 7000);
 });
+
+test('permite agregar Eucalipto manual a una remisión vinculada', () => {
+  const order = [{ color: 'BLANCOS', grade: 'BAJAS', bunches: 1, subtotal: 12500 }];
+  const remission = [
+    { variety: 'MONDIAL', gradeCm: 'BAJAS', bunches: 1, stemsPerBunch: 25 },
+    { variety: 'EUCALIPTO', gradeCm: 'HOJA', bunches: 0, stems: 12, stemsPerBunch: 0 }
+  ];
+  const priced = priceLinkedRemissionItems(order, remission, 81);
+  assert.equal(priced.length, 2);
+  assert.equal(priced[1].unitPriceStem, 700);
+  assert.equal(priced[1].subtotal, 8400);
+  assert.equal(priced.filter(item => !item.isManualExtra).reduce((sum, item) => sum + item.subtotal, 0), 12500);
+  assert.equal(priced.reduce((sum, item) => sum + item.subtotal, 0), 20900);
+});
+
+test('conserva el precio del pedido de Eucalipto y cobra los tallos extra a 700', () => {
+  const order = [{ color: 'EUCALIPTO', grade: 'EUCALIPTO', bunches: 10, subtotal: 6500 }];
+  const priced = priceLinkedRemissionItems(order, [{ variety: 'EUCALIPTO', gradeCm: 'HOJA', bunches: 0, stems: 12, stemsPerBunch: 0 }], 81);
+  assert.deepEqual(priced.map(item => [item.stems, item.unitPriceStem, item.subtotal]), [[10, 650, 6500], [2, 700, 1400]]);
+});

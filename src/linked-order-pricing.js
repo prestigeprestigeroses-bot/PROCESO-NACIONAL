@@ -31,7 +31,12 @@ function priceLinkedRemissionItems(orderItems, remissionItems, orderId) {
     }
     if (needed) throw new Error(`La remisión no cubre todos los productos del pedido #${orderId}. Revisa el color, grado y cantidad.`);
   }
-  if (remaining.some(entry => entry.quantity > 0)) throw new Error(`La remisión tiene productos adicionales al pedido #${orderId}. Haz una remisión aparte para ellos.`);
+  if (remaining.some(entry => entry.quantity > 0 && (entry.item.gradeCm !== 'HOJA' || normalizeVariety(entry.item.variety) !== 'EUCALIPTO' || entry.item.isDonation))) {
+    throw new Error(`La remisión tiene productos adicionales al pedido #${orderId}. Haz una remisión aparte para ellos.`);
+  }
+  for (const entry of remaining.filter(row => row.quantity > 0)) {
+    priced.push({ ...entry.item, bunches: 0, stems: entry.quantity, unitPriceBunch: 0, unitPriceStem: 700, subtotal: entry.quantity * 700, isManualExtra: true });
+  }
   return priced;
 }
 

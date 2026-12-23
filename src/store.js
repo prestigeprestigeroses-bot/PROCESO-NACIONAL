@@ -115,6 +115,16 @@ async function init() {
         corrected = true;
       }
     }
+    const clients = new Map();
+    for (const row of [...memory.priceLists, ...memory.remissions]) {
+      const name = String(row.clientName || '').trim();
+      if (name) clients.set(normalizedText(name), name);
+    }
+    for (const [clientKey, clientName] of clients) {
+      if (memory.priceLists.some(row => row.clientKey === clientKey && normalizedText(row.variety) === 'EUCALIPTO' && row.gradeCm === 'HOJA')) continue;
+      memory.priceLists.push({ id: memory.nextPriceListId++, clientName, clientKey, variety: 'EUCALIPTO', gradeCm: 'HOJA', pricePerBunch: 700, updatedAt: new Date().toISOString() });
+      corrected = true;
+    }
     if (corrected) persistMemory();
     return;
   }
@@ -299,6 +309,19 @@ async function init() {
   `);
 
   await pool.query("UPDATE price_lists SET price_per_bunch=$1,updated_at=NOW() WHERE client_key=ANY($2::text[]) AND grade_cm='NACIONAL' AND price_per_bunch<>$1", [prestigePrice, [...prestigeClientKeys]]);
+  await pool.query(`INSERT INTO price_lists (client_name,client_key,variety,grade_cm,price_per_bunch)
+    SELECT DISTINCT ON (client_key) client_name,client_key,'EUCALIPTO','HOJA',700
+    FROM price_lists WHERE client_key<>$1 AND client_name<>'' ORDER BY client_key,updated_at DESC
+    ON CONFLICT (client_key,variety,grade_cm) DO NOTHING`, [generalPriceKey]);
+  await pool.query(`INSERT INTO price_lists (client_name,client_key,variety,grade_cm,price_per_bunch)
+    SELECT DISTINCT ON (UPPER(TRIM(client_name))) client_name,UPPER(TRIM(client_name)),'EUCALIPTO','HOJA',700
+    FROM remissions WHERE TRIM(client_name)<>'' ORDER BY UPPER(TRIM(client_name)),created_at DESC
+    ON CONFLICT (client_key,variety,grade_cm) DO NOTHING`);
+  const portalCustomersTable = await pool.query("SELECT to_regclass('public.portal_customers') AS name");
+  if (portalCustomersTable.rows[0].name) await pool.query(`INSERT INTO price_lists (client_name,client_key,variety,grade_cm,price_per_bunch)
+    SELECT DISTINCT ON (UPPER(TRIM(name))) name,UPPER(TRIM(name)),'EUCALIPTO','HOJA',700
+    FROM portal_customers WHERE TRIM(name)<>'' ORDER BY UPPER(TRIM(name)),id DESC
+    ON CONFLICT (client_key,variety,grade_cm) DO NOTHING`);
 
   const countResult = await pool.query('SELECT COUNT(*)::int AS count FROM inventory');
   const shouldSeedDemo = process.env.SEED_DEMO_DATA === 'true';
@@ -954,7 +977,8 @@ async function createRemission(input) {
     const requestedBunches = detailRows.reduce((sum, row) => sum + row.bunches, 0);
     const requestedStems = detailRows.reduce((sum, row) => sum + row.stems, 0);
     const total = detailRows.reduce((sum, row) => sum + row.subtotal, 0);
-    if (portalOrder && Math.abs(total - Number(portalOrder.total)) > 0.01) throw new Error(`El total del pedido #${portalOrderId} no coincide con sus productos guardados. Revisa el pedido antes de crear la remisión.`);
+    const orderTotal = detailRows.filter(row => !row.isManualExtra).reduce((sum, row) => sum + row.subtotal, 0);
+    if (portalOrder && Math.abs(orderTotal - Number(portalOrder.total)) > 0.01) throw new Error(`El total del pedido #${portalOrderId} no coincide con sus productos guardados. Revisa el pedido antes de crear la remisión.`);
     const sequenceResult = await client.query("SELECT nextval(pg_get_serial_sequence('remissions','id')) AS id");
     const id = Number(sequenceResult.rows[0].id);
     const businessYear = Number(businessToday().slice(0, 4));

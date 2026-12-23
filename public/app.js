@@ -548,6 +548,10 @@ function selectedPrice(clientName, variety, gradeCm) {
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id')?.value);
   if ($('#portal-order-id')?.value) {
     if (!order) return null;
+    if (gradeCm === 'HOJA' && clientKey(variety) === 'EUCALIPTO') {
+      const savedEucalyptus = order.items.find(item => item.grade === 'EUCALIPTO');
+      return savedEucalyptus?.bunches ? { pricePerBunch: Number(savedEucalyptus.subtotal) / Number(savedEucalyptus.bunches) } : { pricePerBunch: defaultPriceByGrade.HOJA };
+    }
     const color = gradeCm === 'HOJA' ? 'EUCALIPTO' : state.portalPrices.colors?.[clientKey(variety)] || (order.items.some(item => item.color === clientKey(variety)) ? clientKey(variety) : null);
     const orderGrade = gradeCm === 'HOJA' ? 'EUCALIPTO' : gradeCm;
     const saved = order.items.find(item => item.grade === orderGrade && item.color === color)
@@ -1299,11 +1303,16 @@ $('#add-eucalyptus-button').addEventListener('click', () => {
   const stems = Number($('#eucalyptus-stems').value);
   const error = $('#eucalyptus-error'); error.textContent = '';
   if (!Number.isSafeInteger(stems) || stems < 1) return error.textContent = 'Ingrese una cantidad válida de tallos.';
+  if (isDonation && $('#portal-order-id').value) return error.textContent = 'En una remisión vinculada no se pueden agregar donaciones de Eucalipto.';
   const price = selectedPrice($('#remission-client-name').value, 'EUCALIPTO', 'HOJA');
-  if (!isDonation && !price) return error.textContent = $('#portal-order-id').value ? 'Eucalipto no está incluido en el pedido seleccionado.' : 'No hay precio por tallo de Eucalipto para este cliente. Regístrelo en Lista de precios.';
+  if (!isDonation && !price) return error.textContent = 'No hay precio por tallo de Eucalipto para este cliente. Regístrelo en Lista de precios.';
   const existing = state.lines.find(row => row.type === 'eucalyptus' && row.isDonation === isDonation);
-  if (existing) { existing.stems += stems; existing.subtotal = existing.stems * existing.unitPriceStem; }
-  else state.lines.push({ type: 'eucalyptus', key: `eucalyptus:${isDonation ? 'donacion' : 'venta'}`, variety: 'EUCALIPTO', gradeCm: 'HOJA', stemsPerBunch: 0, bunches: 0, stems, unitPriceStem: isDonation ? 0 : Number(price.pricePerBunch), subtotal: isDonation ? 0 : stems * Number(price.pricePerBunch), isDonation });
+  const totalStems = stems + (existing?.stems || 0);
+  const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
+  const orderedEucalyptus = order?.items.filter(item => item.grade === 'EUCALIPTO').reduce((sum, item) => sum + Number(item.bunches), 0) || 0;
+  const subtotal = isDonation ? 0 : Math.min(totalStems, orderedEucalyptus) * Number(price.pricePerBunch) + Math.max(0, totalStems - orderedEucalyptus) * (orderedEucalyptus ? defaultPriceByGrade.HOJA : Number(price.pricePerBunch));
+  if (existing) { existing.stems = totalStems; existing.subtotal = subtotal; }
+  else state.lines.push({ type: 'eucalyptus', key: `eucalyptus:${isDonation ? 'donacion' : 'venta'}`, variety: 'EUCALIPTO', gradeCm: 'HOJA', stemsPerBunch: 0, bunches: 0, stems, unitPriceStem: isDonation ? 0 : Number(price.pricePerBunch), subtotal, isDonation });
   $('#eucalyptus-stems').value = 25; $('#eucalyptus-donation').checked = false; renderLines();
 });
 
