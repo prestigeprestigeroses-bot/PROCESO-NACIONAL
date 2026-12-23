@@ -451,13 +451,13 @@ function linkedOrderProgress(order) {
   return missing;
 }
 
-function linkedOrderVarieties(item) {
+function linkedOrderVarieties(item, replacingLineIndex = -1) {
   const groups = new Map();
   for (const source of state.inventory) {
     if (source.gradeCm !== item.grade) continue;
     const color = state.portalPrices.colors?.[clientKey(source.variety)];
     if (item.color === 'COLORES SURTIDOS' ? !color || color === 'ROJOS' : color !== item.color) continue;
-    const used = state.lines.filter(line => (line.sourceKey || line.key) === source.key).reduce((sum, line) => sum + Number(line.bunches), 0);
+    const used = state.lines.filter((line, index) => index !== replacingLineIndex && (line.sourceKey || line.key) === source.key).reduce((sum, line) => sum + Number(line.bunches), 0);
     const available = Math.max(0, Number(source.bunches) - used);
     if (!available) continue;
     const key = clientKey(source.variety);
@@ -483,6 +483,8 @@ function renderLinkedOrderGuide() {
   if (!order) { guide.replaceChildren(); return; }
   const selected = new Map([...guide.querySelectorAll('select[data-guide-index]')].map(select => [select.dataset.guideIndex, select.value]));
   const quantities = new Map([...guide.querySelectorAll('input[data-guide-index]')].map(input => [input.dataset.guideIndex, input.value]));
+  const replacements = new Map([...guide.querySelectorAll('select[data-guide-replace]')].map(select => [select.dataset.guideReplace, select.value]));
+  const editedQuantities = new Map([...guide.querySelectorAll('input[data-guide-quantity]')].map(input => [input.dataset.guideQuantity, input.value]));
   const openEditors = new Set([...guide.querySelectorAll('details[data-guide-editor][open]')].map(editor => editor.dataset.guideEditor));
   const missing = linkedOrderProgress(order);
   const remaining = missing.reduce((sum, value) => sum + value, 0);
@@ -494,13 +496,16 @@ function renderLinkedOrderGuide() {
     const assigned = linkedOrderAssignedLines(item);
     const previous = selected.get(String(index));
     const status = `${bunchLabel(item.bunches)} pedidos · ${pending ? `${bunchLabel(pending)} pendientes` : 'Completo'}`;
-    const heading = assigned.length ? `<details class="linked-order-guide-editor" data-guide-editor="${index}" ${openEditors.has(String(index)) ? 'open' : ''}><summary><strong>${escapeHtml(label)}</strong><span>${status} · <b>Modificar cantidad</b></span></summary><div class="linked-order-guide-assigned">${assigned.map(({ line, index: lineIndex }) => {
-      const source = state.inventory.find(row => row.key === (line.sourceKey || line.key));
-      const usedByOthers = state.lines.filter((row, rowIndex) => rowIndex !== lineIndex && (row.sourceKey || row.key) === (line.sourceKey || line.key)).reduce((sum, row) => sum + Number(row.bunches), 0);
-      const stockMax = Math.max(0, Number(source?.bunches ?? line.bunches) - usedByOthers);
-      const max = Math.max(Number(line.bunches), Math.min(stockMax, Number(line.bunches) + pending));
-      return `<div class="linked-order-guide-assigned-row"><div><strong>${escapeHtml(line.variety)}</strong><small>${line.date ? inventoryDate(line.date) + ' · ' : ''}${number(line.stemsPerBunch)} tallos por ramo</small></div><input type="number" min="0" max="${max}" step="1" value="${line.bunches}" data-guide-quantity="${lineIndex}" aria-label="Ramos de ${escapeHtml(line.variety)}; cero para quitar"><button type="button" class="small-button" data-guide-update="${lineIndex}" data-guide-item="${index}">Guardar</button></div>`;
-    }).join('')}</div><small>Escribe 0 y guarda para quitar una variedad.</small></details>` : `<div class="linked-order-guide-title"><strong>${escapeHtml(label)}</strong><span>${status}</span></div>`;
+    const heading = assigned.length ? `<details class="linked-order-guide-editor" data-guide-editor="${index}" ${openEditors.has(String(index)) ? 'open' : ''}><summary><strong>${escapeHtml(label)}</strong><span>${status} · <b>Modificar variedad o cantidad</b></span></summary><div class="linked-order-guide-assigned">${assigned.map(({ line, index: lineIndex }) => {
+      const choices = linkedOrderVarieties(item, lineIndex);
+      const currentKey = clientKey(line.variety);
+      if (!choices.some(choice => choice.key === currentKey)) choices.unshift({ key: currentKey, variety: line.variety, available: 0 });
+      const requestedKey = replacements.get(String(lineIndex));
+      const chosenKey = choices.some(choice => choice.key === requestedKey) ? requestedKey : currentKey;
+      const selectedChoice = choices.find(choice => choice.key === chosenKey);
+      const max = Math.min(selectedChoice.available, Number(line.bunches) + pending);
+      return `<div class="linked-order-guide-assigned-row"><label>Variedad<select data-guide-replace="${lineIndex}" aria-label="Cambiar variedad de ${escapeHtml(label)}">${choices.map(choice => `<option value="${escapeHtml(choice.key)}" data-available="${choice.available}" ${choice.key === chosenKey ? 'selected' : ''}>${escapeHtml(choice.variety)} · ${number(choice.available)} disponibles</option>`).join('')}</select><small>Actual: ${escapeHtml(line.variety)}${line.date ? ` · ${inventoryDate(line.date)}` : ''}</small></label><label>Ramos<input type="number" min="1" max="${max}" step="1" value="${escapeHtml(editedQuantities.get(String(lineIndex)) ?? line.bunches)}" data-guide-quantity="${lineIndex}" aria-label="Ramos de ${escapeHtml(label)}"></label><button type="button" class="small-button" data-guide-update="${lineIndex}" data-guide-item="${index}">Actualizar</button></div>`;
+    }).join('')}</div><small>Elige otra variedad y actualiza sin quitar primero la anterior.</small></details>` : `<div class="linked-order-guide-title"><strong>${escapeHtml(label)}</strong><span>${status}</span></div>`;
     return `<div class="linked-order-guide-row ${pending ? '' : 'is-complete'}">${heading}${pending ? `<div class="linked-order-guide-controls"><select aria-label="Variedad para ${escapeHtml(label)}" data-guide-index="${index}"><option value="">Elige variedad</option>${options.map(option => `<option value="${escapeHtml(option.key)}" data-available="${option.available}" ${option.key === previous ? 'selected' : ''}>${escapeHtml(option.variety)}${item.color === 'COLORES SURTIDOS' ? ` · ${escapeHtml(option.color)}` : ''} · ${number(option.available)} disponibles</option>`).join('')}</select><input type="number" min="1" max="${pending}" step="1" value="${escapeHtml(quantities.get(String(index)) || Math.min(pending, 1))}" aria-label="Ramos de ${escapeHtml(label)}" data-guide-index="${index}"><button type="button" class="button button--dark" data-guide-add="${index}" ${options.length ? '' : 'disabled'}>Agregar</button></div>${options.length ? '' : '<small>Sin variedades registradas disponibles en esta categoría.</small>'}` : ''}</div>`;
   }).join('')}</div><p id="linked-order-guide-error" class="inline-error" role="alert"></p>`;
 }
@@ -1098,24 +1103,42 @@ $('#linked-order-guide').addEventListener('click', event => {
     const line = state.lines[lineIndex];
     const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
     const item = order?.items[itemIndex];
-    const input = update.closest('.linked-order-guide-assigned-row')?.querySelector('input[data-guide-quantity]');
+    const editor = update.closest('.linked-order-guide-assigned-row');
+    const input = editor?.querySelector('input[data-guide-quantity]');
+    const selectedVariety = editor?.querySelector('select[data-guide-replace]')?.value;
     const quantity = Number(input?.value);
     const error = $('#linked-order-guide-error');
     error.textContent = '';
-    if (!line || !item || !Number.isSafeInteger(quantity) || quantity < 0) { error.textContent = 'Ingresa una cantidad válida de ramos.'; return; }
-    const sourceKey = line.sourceKey || line.key;
-    const source = state.inventory.find(row => row.key === sourceKey);
-    const usedByOthers = state.lines.filter((row, index) => index !== lineIndex && (row.sourceKey || row.key) === sourceKey).reduce((sum, row) => sum + Number(row.bunches), 0);
-    const stockMax = Math.max(0, Number(source?.bunches ?? line.bunches) - usedByOthers);
+    if (!line || !item || !selectedVariety || !Number.isSafeInteger(quantity) || quantity < 1) { error.textContent = 'Elige una variedad e ingresa al menos un ramo.'; return; }
     const orderMax = Number(line.bunches) + linkedOrderProgress(order)[itemIndex];
-    if (quantity > stockMax) { error.textContent = `Solo quedan ${stockMax} ramos de esta variedad en el inventario.`; return; }
     if (quantity > orderMax) { error.textContent = `Para esta categoría puedes asignar hasta ${orderMax} ramos de esta variedad.`; return; }
-    if (quantity === 0) state.lines.splice(lineIndex, 1);
-    else {
-      line.bunches = quantity;
-      line.stems = quantity * Number(line.stemsPerBunch);
-      line.subtotal = line.isDonation ? 0 : quantity * Number(line.unitPriceBunch);
+    if (!linkedOrderVarieties(item, lineIndex).some(choice => choice.key === selectedVariety)) { error.textContent = 'La variedad elegida ya no está disponible en esta categoría. Actualiza el inventario.'; return; }
+    const nextLines = state.lines.filter((_, index) => index !== lineIndex).map(row => ({ ...row }));
+    const sources = state.inventory.filter(row => row.gradeCm === item.grade && clientKey(row.variety) === selectedVariety).sort((a, b) => a.date.localeCompare(b.date));
+    const allocations = [];
+    let remaining = quantity;
+    for (const source of sources) {
+      if (!remaining) break;
+      const used = nextLines.filter(row => (row.sourceKey || row.key) === source.key).reduce((sum, row) => sum + Number(row.bunches), 0);
+      const available = Math.max(0, Number(source.bunches) - used);
+      const use = Math.min(remaining, available);
+      if (!use) continue;
+      const price = selectedPrice($('#remission-client-name').value, source.variety, source.gradeCm);
+      if (!price) { error.textContent = `No hay precio para ${source.variety} en este pedido.`; return; }
+      allocations.push({ source, use, price: Number(price.pricePerBunch) });
+      remaining -= use;
     }
+    if (remaining) { error.textContent = `Faltan ${remaining} ramos de la variedad elegida. Selecciona otra o reduce la cantidad.`; return; }
+    for (const { source, use, price } of allocations) {
+      const key = `${source.key}:${source.gradeCm}:venta`;
+      const existing = nextLines.find(row => row.key === key);
+      if (existing) {
+        existing.bunches += use;
+        existing.stems = existing.bunches * existing.stemsPerBunch;
+        existing.subtotal = existing.bunches * existing.unitPriceBunch;
+      } else nextLines.push({ key, sourceKey: source.key, date: source.date, variety: source.variety, gradeCm: source.gradeCm, stemsPerBunch: source.stemsPerBunch, bunches: use, stems: use * source.stemsPerBunch, unitPriceBunch: price, subtotal: use * price, isDonation: false });
+    }
+    state.lines = nextLines;
     renderVarietyOptions();
     renderLines();
     return;
@@ -1144,6 +1167,19 @@ $('#linked-order-guide').addEventListener('click', event => {
   if ($('#line-error').textContent) $('#linked-order-guide-error').textContent = $('#line-error').textContent;
 });
 $('#linked-order-guide').addEventListener('change', event => {
+  const replacement = event.target.closest('select[data-guide-replace]');
+  if (replacement) {
+    const row = replacement.closest('.linked-order-guide-assigned-row');
+    const input = row.querySelector('input[data-guide-quantity]');
+    const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
+    const itemIndex = Number(replacement.closest('[data-guide-editor]')?.dataset.guideEditor);
+    const line = state.lines[Number(replacement.dataset.guideReplace)];
+    const available = Number(replacement.selectedOptions[0]?.dataset.available || 0);
+    const orderMax = line && order ? Number(line.bunches) + linkedOrderProgress(order)[itemIndex] : 0;
+    input.max = Math.min(available, orderMax);
+    if (Number(input.value) > Number(input.max) && Number(input.max) > 0) input.value = input.max;
+    return;
+  }
   const select = event.target.closest('select[data-guide-index]');
   if (!select?.value) return;
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);

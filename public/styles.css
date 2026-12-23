@@ -193,7 +193,9 @@ dialog { border: 0; padding: 0; background: transparent; max-width: none; } dial
 .linked-order-guide-editor summary span b{color:#176b43;text-decoration:underline;text-underline-offset:2px}
 .linked-order-guide-assigned{display:grid;gap:8px;margin:12px 0 7px;padding-top:12px;border-top:1px solid #d9e9dd}
 .linked-order-guide-assigned-row{display:grid;grid-template-columns:minmax(0,1fr) 88px auto;gap:8px;align-items:center}
-.linked-order-guide-assigned-row strong,.linked-order-guide-assigned-row small{display:block}
+.linked-order-guide-assigned-row label{display:grid;gap:4px;min-width:0;color:#37604a;font-size:.75rem;font-weight:700}
+.linked-order-guide-assigned-row select{width:100%;min-width:0;min-height:40px;margin:0}
+.linked-order-guide-assigned-row small{display:block;font-weight:400}
 .linked-order-guide-assigned-row input{width:100%;min-width:0;min-height:40px;margin:0}
 .linked-order-guide-assigned-row button{min-height:40px}
 @media(max-width:680px){.linked-order-guide-head{flex-direction:column}.linked-order-guide-controls{grid-template-columns:minmax(0,1fr) 74px}.linked-order-guide-controls button{grid-column:1/-1}}
