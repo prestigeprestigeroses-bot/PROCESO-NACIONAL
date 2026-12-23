@@ -1,4 +1,39 @@
 const varieties = ['FREEDOM', 'PINK FLOYD', 'MONDIAL', 'HUMMER', 'MOMENTUM', 'CORAL REEF', 'QUICK SAND', 'HILUX', 'CANDLELIGHT', 'DEEP PURPLE', 'SUMMERSAND', 'STAR PLATINUM', 'SHIMMER', 'PINK OHARA', 'WHITE OHARA', 'PINK MONDIAL', 'BLESSING', 'PINK AMARETO', 'TIFFANY', 'YELLOW BIKINI', 'QUEEN BERRY', 'MOODY BLUE', 'SWAN', 'HIGH MAGIC', 'EXPLORER', 'DANCING RED', 'VENDELA'];
+// Datos proporcionados para las remisiones. Los números que en la foto dicen «cel» no son documentos.
+const knownClientDocuments = [
+  ['MAURICIO ANGARITA', 'CC 11.348.643'],
+  ['LEON CAPURRO', 'CC 79.239.569'],
+  ['LUIS MARTINEZ', 'CC 31.928.441'],
+  ['JOSE LOPEZ', 'CC 3202271343'],
+  ['JAIRO ACOSTA', 'CC 1075682166'],
+  ['DIEGO ACOSTA', 'CC 81.721.097'],
+  ['ANIBAL RODRIGUEZ', 'CC 27.970.724'],
+  ['FABIO CELIS', 'CC 94702971'],
+  ['FABIO CELIZ', 'CC 94702971'],
+  ['WILLIAM CHAPARRO', 'CC 1.000.145.743'],
+  ['ANDRES NAVARRETE', 'CC 79875314'],
+  ['HARVY TAO', 'CC 1070006924'],
+  ['RITA OCHOA', 'CC 51.712.615'],
+  ['INES MORENO', 'CC 39.742.653'],
+  ['BERTHA SANABRIA', 'CC 28.441.549'],
+  ['MARIA PAULA SALAS', 'CC 11.340.934'],
+  ['DANIELA QUEVEDO', 'CC 1.019.117.495'],
+  ['ALICIA GUZMAN', 'CC 20.421.043'],
+  ['DISTRIROSAS', 'CC 3.006.723'],
+  ['24 FLORES', 'NIT 1032448967'],
+  ['24 ROSAS AL DIA', 'NIT 1032448967'],
+  ['MONSEÑOR', 'CC 11.201.246']
+];
+let lastDocumentClientKey = '';
+const documentKey = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+function fillClientDocument() {
+  const field = $('#remission-client-document');
+  const name = documentKey($('#remission-client-name').value);
+  if (name === lastDocumentClientKey) return;
+  const match = knownClientDocuments.find(([client]) => documentKey(client) === name);
+  field.value = match?.[1] || '';
+  lastDocumentClientKey = name;
+}
 const state = { inventory: [], inventoryFingerprint: '', inventoryRefreshPromise: null, inventoryLastSyncedAt: null, inventorySyncError: '', refreshVersion: 0, reconciliationSources: [], adjustments: [], remissions: [], portalOrders: [], historyRows: [], historyHasMore: false, historyVersion: 0, historyLoading: false, prices: [], portalPrices: {}, transfers: [], gradeTransfers: [], waste: [], priceDrafts: [], editingPriceClientKey: null, expandedPriceClients: new Set(), selectedPriceGrades: new Map(), lines: [], activeRemission: null, editingDocumentPrices: false, reportsUnlocked: false, reportRows: [], wasteReport: [], movementsReport: { adjustments: [], transfers: [], gradeTransfers: [] }, inventoryReport: null, reportRange: '', stepGrade: 'ALL', config: {}, totals: {}, activeView: 'dashboard', selectedDate: '', selectedGrade: 'ALL' };
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -43,7 +78,7 @@ async function refreshAll() {
   if (dashboard.status === 'fulfilled') { state.remissions = dashboard.value.remissions; state.totals = dashboard.value.totals; renderDashboard(); }
   if (config.status === 'fulfilled') state.config = config.value;
   if (prices.status === 'fulfilled') { state.prices = normalizePriceList(prices.value); renderPrices(); }
-  if (portalPrices.status === 'fulfilled') { state.portalPrices = portalPrices.value; renderActivePortalPrices(); }
+  if (portalPrices.status === 'fulfilled') { state.portalPrices = portalPrices.value; renderActivePortalPrices(); renderLinkedOrderGuide(); }
   if (transfers.status === 'fulfilled') { state.transfers = transfers.value; renderTransfers(); }
   if (reconciliation.status === 'fulfilled') { state.reconciliationSources = reconciliation.value.sources; state.adjustments = reconciliation.value.adjustments; renderReconciliation(); }
   if (waste.status === 'fulfilled') { state.waste = waste.value; renderWaste(); }
@@ -87,6 +122,7 @@ function renderPortalOrderPicker(enabled = true) {
   $('#linked-order-summary').textContent = order
     ? `Pedido #${order.id} de ${order.name}: ${order.items.map(item => `${item.color} · ${portalGradeNames[item.grade] || item.grade}: ${item.bunches} × ${money(item.pricePerBunch)}`).join('; ')}. La remisión debe cubrir todo el pedido.`
     : selected ? `El pedido #${selected} ya no está disponible. Selecciona otro antes de finalizar.` : enabled ? 'Selecciona un pedido para cerrarlo y liberar su reserva al finalizar esta remisión.' : 'Los pedidos estarán disponibles cuando ambos sistemas usen el mismo PostgreSQL.';
+  renderLinkedOrderGuide();
 }
 function portalOrderQuantities(order) {
   return order.items.reduce((totals, item) => {
@@ -337,6 +373,7 @@ function renderVarietyOptions() {
   $('#line-variety-picker .variety-picker-trigger').setAttribute('aria-expanded', String(pickerOpen));
   if (pickerOpen) $('#line-variety-picker .variety-picker-menu').scrollTop = pickerScroll;
   renderStockPreview();
+  renderLinkedOrderGuide();
 }
 
 async function refreshRemissionInventory(showMessage = false) {
@@ -380,6 +417,76 @@ function renderStockPreview() {
   $('#line-stock-preview').innerHTML = `<strong>${escapeHtml(item.variety)}</strong><span>${[...item.grades.entries()].map(([grade, bunches]) => `${escapeHtml(grade)}: <b>${number(bunches)} ramos</b>`).join(' · ')} · <b>${number(item.availableBunches)} ramos disponibles</b></span>`;
 }
 
+function linkedOrderProgress(order) {
+  const supplied = new Map();
+  for (const line of state.lines) {
+    if (line.isDonation) continue;
+    const grade = line.gradeCm === 'HOJA' ? 'EUCALIPTO' : line.gradeCm;
+    const color = grade === 'EUCALIPTO' ? 'EUCALIPTO' : state.portalPrices.colors?.[clientKey(line.variety)];
+    if (!color) continue;
+    const key = `${color}|${grade}`;
+    supplied.set(key, (supplied.get(key) || 0) + Number(grade === 'EUCALIPTO' ? line.stems : line.bunches));
+  }
+  const missing = new Array(order.items.length).fill(0);
+  for (const [index, item] of order.items.entries()) {
+    if (item.color === 'COLORES SURTIDOS') continue;
+    const key = `${item.color}|${item.grade}`;
+    const used = Math.min(Number(item.bunches), supplied.get(key) || 0);
+    supplied.set(key, (supplied.get(key) || 0) - used);
+    missing[index] = Number(item.bunches) - used;
+  }
+  for (const [index, item] of order.items.entries()) {
+    if (item.color !== 'COLORES SURTIDOS') continue;
+    let needed = Number(item.bunches);
+    for (const [key, available] of supplied) {
+      const [color, grade] = key.split('|');
+      if (color === 'ROJOS' || grade !== item.grade || !available) continue;
+      const used = Math.min(needed, available);
+      supplied.set(key, available - used);
+      needed -= used;
+      if (!needed) break;
+    }
+    missing[index] = needed;
+  }
+  return missing;
+}
+
+function linkedOrderVarieties(item) {
+  const groups = new Map();
+  for (const source of state.inventory) {
+    if (source.gradeCm !== item.grade) continue;
+    const color = state.portalPrices.colors?.[clientKey(source.variety)];
+    if (item.color === 'COLORES SURTIDOS' ? !color || color === 'ROJOS' : color !== item.color) continue;
+    const used = state.lines.filter(line => (line.sourceKey || line.key) === source.key).reduce((sum, line) => sum + Number(line.bunches), 0);
+    const available = Math.max(0, Number(source.bunches) - used);
+    if (!available) continue;
+    const key = clientKey(source.variety);
+    const group = groups.get(key) || { key, variety: source.variety, color, available: 0 };
+    group.available += available;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => a.variety.localeCompare(b.variety));
+}
+
+function renderLinkedOrderGuide() {
+  const guide = $('#linked-order-guide');
+  const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
+  guide.classList.toggle('is-hidden', !order);
+  if (!order) { guide.replaceChildren(); return; }
+  const selected = new Map([...guide.querySelectorAll('select[data-guide-index]')].map(select => [select.dataset.guideIndex, select.value]));
+  const quantities = new Map([...guide.querySelectorAll('input[data-guide-index]')].map(input => [input.dataset.guideIndex, input.value]));
+  const missing = linkedOrderProgress(order);
+  const remaining = missing.reduce((sum, value) => sum + value, 0);
+  guide.innerHTML = `<div class="linked-order-guide-head"><div><strong>Completa el pedido #${number(order.id)}</strong><p>Selecciona las variedades que entregarás en cada color y categoría.</p></div><span class="linked-order-guide-count ${remaining ? '' : 'is-complete'}">${remaining ? `${bunchLabel(remaining)} por asignar` : 'Pedido completo'}</span></div><div class="linked-order-guide-rows">${order.items.map((item, index) => {
+    const pending = missing[index];
+    const label = `${item.color} · ${portalGradeNames[item.grade] || item.grade}`;
+    if (!['NACIONAL', 'BAJAS', 'NACIONAL GRANEL', 'BAJAS GRANEL'].includes(item.grade)) return `<div class="linked-order-guide-row"><div><strong>${escapeHtml(label)}</strong><span>${bunchLabel(item.bunches)} pedidos · ${pending ? `${bunchLabel(pending)} pendientes` : 'Completo'}</span></div><p>Agrega este producto en la sección ${item.grade === 'EUCALIPTO' ? 'Eucalipto' : 'Ramos de exportación'} de abajo.</p></div>`;
+    const options = linkedOrderVarieties(item);
+    const previous = selected.get(String(index));
+    return `<div class="linked-order-guide-row ${pending ? '' : 'is-complete'}"><div><strong>${escapeHtml(label)}</strong><span>${bunchLabel(item.bunches)} pedidos · ${pending ? `${bunchLabel(pending)} pendientes` : 'Completo'}</span></div>${pending ? `<div class="linked-order-guide-controls"><select aria-label="Variedad para ${escapeHtml(label)}" data-guide-index="${index}"><option value="">Elige variedad</option>${options.map(option => `<option value="${escapeHtml(option.key)}" data-available="${option.available}" ${option.key === previous ? 'selected' : ''}>${escapeHtml(option.variety)}${item.color === 'COLORES SURTIDOS' ? ` · ${escapeHtml(option.color)}` : ''} · ${number(option.available)} disponibles</option>`).join('')}</select><input type="number" min="1" max="${pending}" step="1" value="${escapeHtml(quantities.get(String(index)) || Math.min(pending, 1))}" aria-label="Ramos de ${escapeHtml(label)}" data-guide-index="${index}"><button type="button" class="button button--dark" data-guide-add="${index}" ${options.length ? '' : 'disabled'}>Agregar</button></div>${options.length ? '' : '<small>Sin variedades registradas disponibles en esta categoría.</small>'}` : ''}</div>`;
+  }).join('')}</div><p id="linked-order-guide-error" class="inline-error" role="alert"></p>`;
+}
+
 function renderHistory() {
   const rows = state.historyRows;
   $('#history-body').innerHTML = rows.map(item => { const meta = statusMeta(item.status); const cancelButton = item.status === 'ANULADA' ? '' : `<button class="small-button small-button--danger" data-cancel-remission="${item.id}">Anular</button>`; const numberLabel = item.status === 'ANULADA' ? `ANULADA${item.originalRemissionNumber ? `<br><small>Antes: ${escapeHtml(item.originalRemissionNumber)}</small>` : ''}` : escapeHtml(item.remissionNumber || 'Pendiente'); return `<tr><td><strong>${numberLabel}</strong></td><td>${dateTime(item.createdAt)}</td><td>${escapeHtml(item.clientName)}</td><td><strong>${bunchLabel(item.requestedBunches)}</strong> · ${number(item.requestedStems)} tallos</td><td><span class="workflow-status workflow-status--${meta.kind}">${meta.label}</span></td><td class="money"><strong>${item.status === 'FINALIZADA' ? money(item.total) : '—'}</strong></td><td><div class="table-actions"><button class="small-button" data-remission-action="${meta.action}" data-remission-id="${item.id}">${meta.button}</button>${cancelButton}</div></td></tr>`; }).join('');
@@ -419,6 +526,7 @@ function renderLines() {
   $('#summary-bunches').textContent = number(bunches);
   $('#summary-stems').textContent = number(stems);
   $('#summary-total').textContent = money(total);
+  renderLinkedOrderGuide();
 }
 
 function clientKey(value) {
@@ -455,7 +563,7 @@ function selectedPrice(clientName, variety, gradeCm) {
 
 function renderPrices() {
   const prices = Array.isArray(state.prices) ? state.prices : [];
-  const clients = [...new Set(prices.map(row => row.clientName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const clients = [...new Set([...prices.map(row => row.clientName), ...knownClientDocuments.map(([name]) => name)].filter(Boolean))].sort((a, b) => a.localeCompare(b));
   $('#known-clients').innerHTML = clients.map(client => `<option value="${escapeHtml(client)}"></option>`).join('');
   $('#price-count').textContent = `${prices.length} ${prices.length === 1 ? 'PRECIO' : 'PRECIOS'}`;
   const groups = new Map();
@@ -743,6 +851,7 @@ function toast(message) {
 
 function clearRemission() {
   $('#remission-form').reset();
+  lastDocumentClientKey = '';
   renderPortalOrderPicker();
   $('#export-entry').open = false; $('#eucalyptus-entry').open = false;
   state.lines = []; state.stepGrade = 'ALL';
@@ -951,13 +1060,48 @@ $('#portal-orders-refresh').addEventListener('click', () => refreshPortalOrders(
 $('#portal-order-id').addEventListener('change', () => {
   renderPortalOrderPicker();
   const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
-  if (order) $('#remission-client-name').value = order.name;
+  if (order) { $('#remission-client-name').value = order.name; fillClientDocument(); }
   if (state.lines.length) {
     state.lines = [];
     renderVarietyOptions();
     toast('Pedido seleccionado. Agrega de nuevo los productos para ver sus precios guardados.');
   }
   renderLines();
+});
+$('#linked-order-guide').addEventListener('click', event => {
+  const button = event.target.closest('[data-guide-add]');
+  if (!button) return;
+  const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
+  const index = Number(button.dataset.guideAdd);
+  const item = order?.items[index];
+  if (!item) return;
+  const row = button.closest('.linked-order-guide-row');
+  const variety = row.querySelector('select[data-guide-index]')?.value;
+  const quantity = Number(row.querySelector('input[data-guide-index]')?.value);
+  const pending = linkedOrderProgress(order)[index];
+  const error = $('#linked-order-guide-error');
+  error.textContent = '';
+  if (!variety) { error.textContent = 'Elige una variedad para esta línea.'; return; }
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > pending) { error.textContent = `Indica entre 1 y ${pending} ramos para esta línea.`; return; }
+  $('#step-grade-filter').value = item.grade;
+  state.stepGrade = item.grade;
+  renderVarietyOptions();
+  $('#line-variety').value = variety;
+  $('#line-bunches').value = quantity;
+  $('#line-donation').checked = false;
+  $('#add-line-button').click();
+  if ($('#line-error').textContent) $('#linked-order-guide-error').textContent = $('#line-error').textContent;
+});
+$('#linked-order-guide').addEventListener('change', event => {
+  const select = event.target.closest('select[data-guide-index]');
+  if (!select?.value) return;
+  const order = state.portalOrders.find(item => String(item.id) === $('#portal-order-id').value);
+  if (!order) return;
+  const pending = linkedOrderProgress(order)[Number(select.dataset.guideIndex)];
+  const available = Number(select.selectedOptions[0].dataset.available);
+  const input = select.closest('.linked-order-guide-row').querySelector('input[data-guide-index]');
+  input.value = Math.min(pending, available);
+  input.max = Math.min(pending, available);
 });
 $('#portal-orders-list').addEventListener('click', event => {
   const button = event.target.closest('[data-remit-order]');
@@ -967,8 +1111,9 @@ $('#portal-orders-list').addEventListener('click', event => {
   $('#portal-order-id').dispatchEvent(new Event('change'));
 });
 $('#line-variety').addEventListener('change', renderStockPreview);
-$('#remission-client-name').addEventListener('input', renderStockPreview);
+$('#remission-client-name').addEventListener('input', () => { fillClientDocument(); renderStockPreview(); });
 $('#remission-client-name').addEventListener('change', () => {
+  fillClientDocument();
   if (!state.lines.length) return;
   state.lines = [];
   renderLines();

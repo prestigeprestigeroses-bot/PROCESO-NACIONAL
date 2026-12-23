@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261201-7">
+  <link rel="stylesheet" href="/styles.css?v=20261212-1">
   <title>Prestige Roses · Inventario y remisiones</title>
 </head>
 <body>
@@ -144,7 +144,7 @@
                   <div class="panel-title"><span>01</span><div><h3>Datos del cliente</h3><p>Información que aparecerá en el documento.</p></div></div>
                   <div class="form-grid">
                     <label class="span-2">Nombre o razón social *<input name="clientName" id="remission-client-name" list="known-clients" placeholder="Ej. Flores del Caribe S.A.S." required></label>
-                    <label>NIT / Documento<input name="clientDocument" placeholder="900.000.000-1"></label>
+                    <label>NIT / Documento<input name="clientDocument" id="remission-client-document" placeholder="Se completa al elegir el cliente" autocomplete="off"><small class="field-help">Se completa automáticamente si está registrado; puedes corregirlo aquí.</small></label>
                     <label>Entregado por *<input name="deliveredBy" placeholder="Nombre de quien realiza la entrega" required></label>
                   </div>
                   <div class="linked-portal-order">
@@ -155,6 +155,7 @@
                 </article>
                 <article class="panel form-panel">
                   <div class="panel-title"><span>02</span><div><h3>Variedades y grados</h3><p>Con un pedido vinculado se usan los precios guardados en ventas; sin pedido se usa la lista del inventario.</p></div></div>
+                  <div id="linked-order-guide" class="linked-order-guide is-hidden" aria-live="polite"></div>
                   <div class="step-filter-row step-filter-row--remission">
                     <label>Filtrar por grado<select id="step-grade-filter"><option value="ALL">Todos los grados</option><option value="NACIONAL">Nacional</option><option value="BAJAS">Bajas</option><option value="BAJAS GRANEL">Bajas granel</option><option value="NACIONAL GRANEL">Nacional granel</option></select></label>
                     <button class="small-button" type="button" id="refresh-remission-inventory">↻ Actualizar inventario</button>
@@ -294,6 +295,6 @@
 
   <div class="toast" id="toast" role="status"></div>
   <datalist id="known-clients"></datalist>
-  <script src="/app.js?v=20261201-8" defer></script>
+  <script src="/app.js?v=20261212-3" defer></script>
 </body>
 </html>
