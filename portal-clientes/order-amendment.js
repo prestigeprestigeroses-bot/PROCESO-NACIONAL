@@ -4,7 +4,7 @@ function customerPrices(basePrices, customerName, loginIdentifier) {
   const name = String(customerName || '').trim().replace(/\s+/g, ' ').toUpperCase();
   const user = String(loginIdentifier || '').trim().toUpperCase();
   return user === 'PRESTIGE' || name === 'PRESTIGE'
-    ? { ...basePrices, NACIONAL: 5000, red: { ...basePrices.red, NACIONAL: 5000 } }
+    ? { ...basePrices, NACIONAL: 5000, red: { ...basePrices.red, NACIONAL: 5000 }, colorPrices: { ...basePrices.colorPrices, NACIONAL: {} } }
     : basePrices;
 }
 

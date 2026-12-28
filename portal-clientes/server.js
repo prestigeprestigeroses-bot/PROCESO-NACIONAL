@@ -109,7 +109,9 @@ async function requireSalesOpen(connection) {
 async function prices(connection = pool, customerId = null) {
   const { rows } = await connection.query('SELECT grade, price_per_bunch FROM portal_prices ORDER BY grade');
   const result = Object.fromEntries(rows.map(row => [row.grade, Number(row.price_per_bunch)]));
-  const overrides = await connection.query("SELECT color,grade,price_per_bunch FROM portal_color_prices WHERE color='ROJOS' OR grade='BAJAS GRANEL'");
+  const overrides = await connection.query('SELECT color,grade,price_per_bunch FROM portal_color_prices');
+  result.colorPrices = Object.fromEntries(grades.map(grade => [grade, {}]));
+  for (const row of overrides.rows) if (result.colorPrices[row.grade]) result.colorPrices[row.grade][row.color] = Number(row.price_per_bunch);
   result.red = Object.fromEntries(overrides.rows.filter(row => row.color === 'ROJOS').map(row => [row.grade, Number(row.price_per_bunch)]));
   result.granelColors = Object.fromEntries(overrides.rows.filter(row => row.grade === 'BAJAS GRANEL').map(row => [row.color, Number(row.price_per_bunch)]));
   if (customerId === null) return result;
@@ -231,16 +233,13 @@ async function runRecurringRule(ruleId) {
     const previous = existing ? (await connection.query('SELECT id,color,grade,price_per_bunch FROM portal_order_items WHERE order_id=$1 FOR UPDATE', [existing.id])).rows : [];
     const currentPrices = await prices(connection, rule.customer_id);
     if (existing) {
-      currentPrices.red = { ...currentPrices.red };
-      currentPrices.granelColors = { ...currentPrices.granelColors };
+      currentPrices.colorPrices = Object.fromEntries(grades.map(grade => [grade, { ...currentPrices.colorPrices?.[grade] }]));
       const oldTiers = new Set();
       for (const item of previous) {
         const tier = priceTier(item.color, item.grade);
         if (oldTiers.has(tier)) continue;
         oldTiers.add(tier);
-        if (item.grade === 'BAJAS GRANEL') currentPrices.granelColors[item.color] = Number(item.price_per_bunch);
-        else if (item.color === 'ROJOS') currentPrices.red[item.grade] = Number(item.price_per_bunch);
-        else currentPrices[item.grade] = Number(item.price_per_bunch);
+        if (currentPrices.colorPrices[item.grade]) currentPrices.colorPrices[item.grade][item.color] = Number(item.price_per_bunch);
       }
     }
     let plan;
@@ -1031,6 +1030,13 @@ app.put('/api/admin/prices', auth('admin'), async (req, res) => {
         if (value !== '' && value != null && (!Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 100000000)) throw new Error(`Precio inválido para Bajas granel · ${color}.`);
       }
     }
+    if (req.body.colorPrices != null) {
+      if (typeof req.body.colorPrices !== 'object' || Array.isArray(req.body.colorPrices) || Object.keys(req.body.colorPrices).some(grade => !grades.includes(grade))) throw new Error('Categorías de precios por color inválidas.');
+      for (const [grade, overrides] of Object.entries(req.body.colorPrices)) {
+        if (typeof overrides !== 'object' || overrides === null || Array.isArray(overrides) || Object.keys(overrides).some(color => !colors.includes(color))) throw new Error(`Colores inválidos para ${grade}.`);
+        for (const [color, value] of Object.entries(overrides)) if (value !== '' && value != null && (!Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 100000000)) throw new Error(`Precio inválido para ${grade} · ${color}.`);
+      }
+    }
     await client.query('BEGIN');
     for (const grade of grades) {
       const value = req.body[grade];
@@ -1045,6 +1051,12 @@ app.put('/api/admin/prices', auth('admin'), async (req, res) => {
     if (req.body.granelColors != null) for (const [color, value] of Object.entries(req.body.granelColors)) {
       if (value === '' || value == null) await client.query("DELETE FROM portal_color_prices WHERE color=$1 AND grade='BAJAS GRANEL'", [color]);
       else await client.query("INSERT INTO portal_color_prices(color,grade,price_per_bunch) VALUES($1,'BAJAS GRANEL',$2) ON CONFLICT (color,grade) DO UPDATE SET price_per_bunch=EXCLUDED.price_per_bunch,updated_at=NOW()", [color, Number(value)]);
+    }
+    if (req.body.colorPrices != null) for (const [grade, overrides] of Object.entries(req.body.colorPrices)) {
+      for (const [color, value] of Object.entries(overrides)) {
+        if (value === '' || value == null) await client.query('DELETE FROM portal_color_prices WHERE color=$1 AND grade=$2', [color, grade]);
+        else await client.query('INSERT INTO portal_color_prices(color,grade,price_per_bunch) VALUES($1,$2,$3) ON CONFLICT (color,grade) DO UPDATE SET price_per_bunch=EXCLUDED.price_per_bunch,updated_at=NOW()', [color, grade, Number(value)]);
+      }
     }
     await client.query('COMMIT');
     broadcastCatalogChanged();

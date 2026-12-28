@@ -56,3 +56,28 @@ test('Bajas granel usa el precio del color o el general y conserva el anterior p
   assert.deepEqual(result.additions.map(item => item.price), [11000, 9000, 9500]);
   assert.equal(result.addedTotal, 38500);
 });
+
+test('cada grado permite precios distintos por color y conserva el precio previo del mismo color', () => {
+  const prices = {
+    NACIONAL: 11000, BAJAS: 12000, 'NACIONAL GRANEL': 9000, 'BAJAS GRANEL': 9500, '40': 16000,
+    colorPrices: {
+      NACIONAL: { BLANCOS: 13000 }, BAJAS: { PEACH: 14000 },
+      'NACIONAL GRANEL': { MORADOS: 10500 }, 'BAJAS GRANEL': { AMARILLOS: 11500 },
+      '40': { ROJOS: 18000 }
+    }
+  };
+  const requested = new Map([
+    ['BLANCOS|NACIONAL', 1], ['PEACH|BAJAS', 1], ['MORADOS|NACIONAL GRANEL', 1],
+    ['AMARILLOS|BAJAS GRANEL', 1], ['ROJOS|40', 1], ['ARENA|BAJAS', 1]
+  ]);
+  const previous = [{ id: 10, color: 'PEACH', grade: 'BAJAS', price_per_bunch: 12500 }];
+  assert.deepEqual(planAdditions(requested, previous, prices).additions.map(item => item.price), [13000, 12500, 10500, 11500, 18000, 12000]);
+});
+
+test('PRESTIGE conserva 5.000 en Nacional aunque tenga precios por color', () => {
+  const prices = { NACIONAL: 11000, colorPrices: { NACIONAL: { ROJOS: 15000, BLANCOS: 12500 } }, red: { NACIONAL: 15000 } };
+  const prestige = customerPrices(prices, 'PRESTIGIO PERSONAL', 'PRESTIGE');
+  const requested = new Map([['ROJOS|NACIONAL', 1], ['BLANCOS|NACIONAL', 1]]);
+  assert.deepEqual(planAdditions(requested, [], prestige).additions.map(item => item.price), [5000, 5000]);
+  assert.equal(planAdditions(requested, [], prices).addedTotal, 27500);
+});

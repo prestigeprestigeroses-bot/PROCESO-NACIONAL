@@ -67,14 +67,15 @@ function previousUnitPrice(item) {
   return null;
 }
 function currentPrice(color, grade) {
-  const override = grade === 'BAJAS GRANEL'
+  const legacyOverride = grade === 'BAJAS GRANEL'
     ? prices.granelColors?.[color] ?? (color === 'ROJOS' ? prices.red?.[grade] : null)
     : color === 'ROJOS' ? prices.red?.[grade] : null;
-  return Number(override ?? prices[grade] ?? 0);
+  return Number(prices.colorPrices?.[grade]?.[color] ?? legacyOverride ?? prices[grade] ?? 0);
 }
-function priceTier(color, grade) { return `${grade === 'BAJAS GRANEL' ? color : color === 'ROJOS' ? 'ROJOS' : 'OTROS'}|${grade}`; }
+function priceTier(color, grade) { return `${color}|${grade}`; }
 function specialPrice(color, grade) {
-  const override = grade === 'BAJAS GRANEL' ? prices.granelColors?.[color] : color === 'ROJOS' ? prices.red?.[grade] : null;
+  const legacyOverride = grade === 'BAJAS GRANEL' ? prices.granelColors?.[color] : color === 'ROJOS' ? prices.red?.[grade] : null;
+  const override = prices.colorPrices?.[grade]?.[color] ?? legacyOverride;
   return override != null && Number(override) !== Number(prices[grade]) ? Number(override) : null;
 }
 function priceForPickup(color, grade) {
@@ -110,7 +111,7 @@ function renderReviewSummary() {
     const background = color === 'COLORES SURTIDOS' ? rainbow : (colorTints[color] || '#f7eff2');
     return `<div class="review-product" style="--review-tint:${background}"><div class="review-product-name"><span class="review-swatch" style="background:${color === 'COLORES SURTIDOS' ? rainbow : (swatches[color] || '#ddd')}"></span><div><strong>${esc(color)}</strong><small>${esc(gradeNames[grade] || grade)}</small></div></div><div class="review-product-numbers"><span>${unit(grade, quantity)}</span><small>${format(price)} / ${priceUnit(grade)}</small><strong>${format(quantity * price)}</strong></div></div>`;
   }).join('');
-  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Tu pedido #${existing.id} mantiene el precio anterior:</strong><ul>${[...priorPrices.values()].map(({ color, grade, old, current }) => `<li><strong>${grade === 'BAJAS GRANEL' || color === 'ROJOS' ? `${esc(color)} · ` : ''}${esc(gradeNames[grade] || grade)}: ${format(old)} / ${priceUnit(grade)}</strong> (precio nuevo: ${format(current)})</li>`).join('')}</ul><p>Si pides estas categorías para otro día, se aplicará el precio nuevo.</p></div>` : '';
+  const notice = priorPrices.size ? `<div class="review-price-notice" role="status"><strong>Tu pedido #${existing.id} mantiene el precio anterior:</strong><ul>${[...priorPrices.values()].map(({ color, grade, old, current }) => `<li><strong>${esc(color)} · ${esc(gradeNames[grade] || grade)}: ${format(old)} / ${priceUnit(grade)}</strong> (precio nuevo: ${format(current)})</li>`).join('')}</ul><p>Si pides estas categorías para otro día, se aplicará el precio nuevo.</p></div>` : '';
   const total = existing ? `<div class="review-total"><span>Productos que agregas</span><strong>${format(addedTotal)}</strong></div><div class="review-total review-total--accumulated"><span>Nuevo total del pedido</span><strong>${format(Number(existing.total) + addedTotal)}</strong></div>` : `<div class="review-total"><span>Total estimado</span><strong>${format(addedTotal)}</strong></div>`;
   $('review-items').innerHTML = `${notice}<div class="review-list">${products}</div>${total}`;
 }
@@ -443,10 +444,13 @@ async function loadAdmin() {
   automaticWhatsApp = data.automaticWhatsApp;
   $('whatsapp-state').textContent = automaticWhatsApp ? 'Cada pedido nuevo se aprueba al registrarse. Se solicita un aviso a tu WhatsApp y una confirmación al cliente.' : 'La confirmación automática no está configurada: ' + data.whatsappConfigurationIssues.join('; ');
   if (!priceFormDirty && !$('prices-form').contains(document.activeElement)) {
+    const openGrades = [...$('prices-form').querySelectorAll('details[data-price-grade][open]')].map(details => details.dataset.priceGrade);
+    if (!$('prices-form').querySelector('details[data-price-grade]')) openGrades.push('BAJAS GRANEL');
     const descriptions = { NACIONAL: 'Ramos bonchados de todos los colores.', BAJAS: 'Ramos de bajas bonchadas de todos los colores.', 'NACIONAL GRANEL': 'Nacional a granel. El precio se muestra por tabaco.', 'BAJAS GRANEL': 'Bajas a granel. El precio se muestra por tabaco.', '40': 'Ramos de Exportación 40 cm. Configura sus existencias en la sección Exportación.' };
-    const field = (grade, red = false) => `<label class="price-field"><strong>${red ? 'Rojos · ' : ''}${gradeNames[grade]}</strong><small>${red ? 'Solo cambia el precio de los rojos en esta categoría. Vacío = precio general.' : descriptions[grade]}</small><span>COP por ${priceUnit(grade)}</span><input name="${red ? `red:${grade}` : grade}" type="number" min="1" step="1" value="${red ? (prices.red?.[grade] ?? '') : (prices[grade] || '')}" ${red ? `placeholder="General: ${format(prices[grade])}"` : grade === '40' ? 'placeholder="Sin precio: no se puede pedir"' : 'required'}></label>`;
-    const granelField = color => `<label class="price-field"><strong>${esc(color)}</strong><small>Vacío = precio general de Bajas granel.</small><span>COP por tabaco</span><input name="granel:${esc(color)}" type="number" min="1" step="1" value="${prices.granelColors?.[color] ?? ''}" placeholder="General: ${format(prices['BAJAS GRANEL'])}"></label>`;
-    $('prices-form').innerHTML = `<div class="price-group"><h3>Precios generales</h3><p>Aplican a todos los colores que no tengan un precio especial.</p><div class="price-group-grid">${gradeOrder.slice(0,4).map(grade => field(grade)).join('')}</div></div><div class="price-group price-group--red"><h3>Precios especiales para rojos</h3><p>Para Bajas granel, configura Rojos en la sección siguiente.</p><div class="price-group-grid">${gradeOrder.slice(0,3).map(grade => field(grade,true)).join('')}</div></div><div class="price-group price-group--granel"><h3>Bajas granel por color</h3><p>El precio general está arriba. Escribe aquí solo los colores que deban cobrar distinto; deja vacío para usar el general.</p><div class="price-group-grid">${Object.keys(swatches).filter(color => color !== 'EUCALIPTO').map(granelField).join('')}</div></div><div class="price-group price-group--export"><h3>Exportación 40 cm</h3><p>Precio por ramo de exportación para todos los colores. La cantidad disponible se ajusta en «Exportación 40 cm» del menú.</p><div class="price-group-grid">${field('40')}</div></div><p class="price-exception"><strong>Excepción:</strong> el cliente PRESTIGE conserva COP 5.000 en Nacional bonchado. Los pedidos ya realizados mantienen el precio con el que se registraron.</p><button class="primary">Guardar todos los precios</button>`;
+    const field = grade => `<label class="price-field"><strong>${gradeNames[grade]}</strong><small>${descriptions[grade]}</small><span>COP por ${priceUnit(grade)}</span><input name="${grade}" type="number" min="1" step="1" value="${prices[grade] || ''}" ${grade === '40' ? 'placeholder="Sin precio: no se puede pedir"' : 'required'}></label>`;
+    const colorField = (grade, color) => `<label class="price-field"><strong>${esc(color)}</strong><small>Vacío = precio general.</small><span>COP por ${priceUnit(grade)}</span><input name="color:${grade}:${esc(color)}" type="number" min="1" step="1" value="${prices.colorPrices?.[grade]?.[color] ?? ''}" placeholder="General: ${format(prices[grade])}"></label>`;
+    const colorGroup = grade => `<details class="price-group price-group--color" data-price-grade="${grade}" ${openGrades.includes(grade) ? 'open' : ''}><summary>${gradeNames[grade]} por color</summary><p>Escribe solo los precios diferentes al general. Deja vacío para usar el valor de arriba.</p><div class="price-group-grid">${Object.keys(swatches).filter(color => color !== 'EUCALIPTO').map(color => colorField(grade, color)).join('')}</div></details>`;
+    $('prices-form').innerHTML = `<div class="price-group"><h3>Precios generales</h3><p>Se usan cuando el color no tiene un precio especial.</p><div class="price-group-grid">${gradeOrder.map(field).join('')}</div></div>${gradeOrder.map(colorGroup).join('')}<p class="price-exception"><strong>Excepción:</strong> el cliente PRESTIGE conserva COP 5.000 en Nacional bonchado. Los pedidos ya realizados mantienen el precio con el que se registraron.</p><button class="primary">Guardar todos los precios</button>`;
   }
   $('pending-count').textContent = data.orders.filter(order => !['DESPACHADO', 'DESPACHADO_MANUAL'].includes(order.status)).length;
   renderAdminOrders(data.orders);
@@ -542,7 +546,7 @@ $('submit-order').addEventListener('click', async () => {
 });
 $('close-order-success').addEventListener('click', () => $('order-success-dialog').close());
 $('prices-form').addEventListener('input', () => { priceFormDirty = true; });
-$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const red={}, granelColors={}; for (const grade of gradeOrder.slice(0,3)) { red[grade]=values[`red:${grade}`]; delete values[`red:${grade}`]; } for (const color of Object.keys(swatches).filter(value => value !== 'EUCALIPTO')) { granelColors[color]=values[`granel:${color}`]; delete values[`granel:${color}`]; } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,red,granelColors })}); priceFormDirty = false; $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
+$('prices-form').addEventListener('submit', async e => { e.preventDefault(); try { const values=Object.fromEntries(new FormData(e.target)); const colorPrices={}; for (const grade of gradeOrder) { colorPrices[grade]={}; for (const color of Object.keys(swatches).filter(value => value !== 'EUCALIPTO')) { colorPrices[grade][color]=values[`color:${grade}:${color}`]; delete values[`color:${grade}:${color}`]; } } await api('/api/admin/prices',{method:'PUT',body:JSON.stringify({ ...values,colorPrices })}); priceFormDirty = false; $('prices-message').textContent='Precios actualizados. Los pedidos existentes conservan sus precios anteriores.'; await loadAdmin(); } catch(err) { $('prices-message').textContent=err.message; } });
 $('admin').addEventListener('click', event => { const button = event.target.closest('[data-admin-view]'); if (button) showAdminView(button.dataset.adminView); });
 for (const color of Object.keys(swatches).filter(value => !['EUCALIPTO', 'COLORES SURTIDOS'].includes(value))) $('visible-stock-color').add(new Option(color, color));
 for (const grade of gradeOrder) $('visible-stock-grade').add(new Option(gradeNames[grade], grade));
