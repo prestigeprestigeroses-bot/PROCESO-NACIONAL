@@ -47,3 +47,12 @@ test('rojos puede tener un precio diferente en los cuatro grados', () => {
   assert.equal(result.addedTotal, 46500);
   assert.equal(planAdditions(new Map([['BLANCOS|NACIONAL', 1]]), [], prices).addedTotal, 10500);
 });
+
+test('Bajas granel usa el precio del color o el general y conserva el anterior por color', () => {
+  const prices = { 'BAJAS GRANEL': 9500, granelColors: { ROJOS: 11000, BLANCOS: 10500 } };
+  const requested = new Map([['ROJOS|BAJAS GRANEL', 1], ['BLANCOS|BAJAS GRANEL', 2], ['PEACH|BAJAS GRANEL', 1]]);
+  const previous = [{ id: 9, color: 'BLANCOS', grade: 'BAJAS GRANEL', price_per_bunch: 9000 }];
+  const result = planAdditions(requested, previous, prices);
+  assert.deepEqual(result.additions.map(item => item.price), [11000, 9000, 9500]);
+  assert.equal(result.addedTotal, 38500);
+});

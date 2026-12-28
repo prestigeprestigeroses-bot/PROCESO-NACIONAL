@@ -199,9 +199,11 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .admin-price-panel .price-fields{display:grid;grid-template-columns:1fr;gap:14px}
 .price-group{min-width:0;padding:16px;border:1px solid #c9dfcf;border-radius:13px;background:#fff}
 .price-group--red{background:#fff8f8;border-color:#ebc9cd}
+.price-group--granel{background:#f6f0fc;border-color:#d8c4e9}
 .price-group--export{background:#f1faf9;border-color:#b5ddda}
 .price-group h3{margin:0;color:#17583b;font-size:17px}
 .price-group--red h3{color:#9e273d}
+.price-group--granel h3{color:#69418d}
 .price-group p{margin:5px 0 12px;color:#52685a;font-size:13px}
 .price-group-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .price-field{display:block;margin:0;padding:12px;border:1px solid #e2ebe4;border-radius:10px;background:#fcfefd;min-width:0}
@@ -219,7 +221,7 @@ body{background:#f0f8f1}.top{background:#246548}.hero{background:linear-gradient
 .matrix-cell .matrix-special-price{padding:2px 1px;border-radius:3px;background:#cf1735;color:#fff;font-weight:900;white-space:nowrap;line-height:1.1;text-shadow:none;box-shadow:none;animation:matrix-special-price-flash .8s steps(1,end) infinite}
 @keyframes matrix-special-price-flash{50%{background:#fff;color:#cf1735}}
 .mobile-special-price{display:none}
-@media(max-width:740px){.matrix-row--special-price .matrix-cell,.matrix-row--special-price .matrix-empty{height:58px}.matrix-cell .mobile-special-price{display:block;width:125%;max-width:none;flex:none;transform:scaleX(.8);padding:1px 0;border-radius:2px;white-space:nowrap;font-size:clamp(6px,1.7vw,7px);font-weight:900;line-height:1;background:#cf1735;color:#fff;text-shadow:none;box-shadow:none;animation:matrix-special-price-flash .8s steps(1,end) infinite}}
+@media(max-width:740px){.matrix-row--special-price .matrix-cell,.matrix-row--special-price .matrix-empty{height:64px}.matrix-cell .mobile-special-price{display:block;width:100%;max-width:100%;flex:none;padding:1px 0;border-radius:2px;white-space:normal;overflow-wrap:anywhere;font-size:clamp(6px,1.7vw,7px);font-weight:900;line-height:1.1;background:#cf1735;color:#fff;text-shadow:none;box-shadow:none;animation:matrix-special-price-flash .8s steps(1,end) infinite}}
 @media(prefers-reduced-motion:reduce){.matrix-cell .matrix-special-price,.matrix-cell .mobile-special-price{animation:none;background:#cf1735;color:#fff}}
 .sales-pause-notice,.sales-control{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0;padding:16px 18px;border-radius:14px}
 .sales-pause-notice{background:#fff0d6;border:2px solid #d58a22;color:#5d3706;align-items:flex-start;flex-direction:column;gap:5px}

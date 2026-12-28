@@ -1,4 +1,4 @@
-const { priceForColor } = require('./pricing');
+const { priceForColor, priceTier } = require('./pricing');
 
 function customerPrices(basePrices, customerName, loginIdentifier) {
   const name = String(customerName || '').trim().replace(/\s+/g, ' ').toUpperCase();
@@ -7,8 +7,6 @@ function customerPrices(basePrices, customerName, loginIdentifier) {
     ? { ...basePrices, NACIONAL: 5000, red: { ...basePrices.red, NACIONAL: 5000 } }
     : basePrices;
 }
-
-const priceTier = (color, grade) => `${color === 'ROJOS' ? 'ROJOS' : 'OTROS'}|${grade}`;
 
 function planAdditions(requested, previousItems, prices) {
   const previousByKey = new Map(previousItems.map(item => [`${item.color}|${item.grade}`, item]));
