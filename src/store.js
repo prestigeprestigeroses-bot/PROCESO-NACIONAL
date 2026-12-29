@@ -3,6 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { priceLinkedRemissionItems } = require('./linked-order-pricing');
+const { consumeManualGranelForRemission, restoreManualGranelForRemission } = require('./manual-granel-remission');
 const { colorOf, normalizeVariety } = require('../portal-clientes/colors');
 
 const usePostgres = Boolean(process.env.DATABASE_URL);
@@ -301,6 +302,12 @@ async function init() {
     WHERE r.id = totals.remission_id AND r.requested_bunches = 0;
     CREATE INDEX IF NOT EXISTS idx_remissions_created_at ON remissions(created_at DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_remissions_active_portal_order ON remissions(portal_order_id) WHERE portal_order_id IS NOT NULL AND status <> 'ANULADA';
+    CREATE TABLE IF NOT EXISTS portal_granel_remission_dispatch (
+      remission_id BIGINT NOT NULL REFERENCES remissions(id) ON DELETE CASCADE,
+      color VARCHAR(40) NOT NULL,
+      bunches INTEGER NOT NULL CHECK (bunches > 0),
+      PRIMARY KEY (remission_id,color)
+    );
     CREATE INDEX IF NOT EXISTS idx_remission_items_source ON remission_items(source_date,variety,grade_cm,stems_per_bunch);
     CREATE INDEX IF NOT EXISTS idx_price_lists_lookup ON price_lists(client_key,variety,grade_cm);
     CREATE INDEX IF NOT EXISTS idx_export_transfer_items_source ON export_transfer_items(source_date,variety,stems_per_bunch);
@@ -944,10 +951,10 @@ async function createRemission(input) {
   try {
     await client.query('BEGIN');
     await client.query('LOCK TABLE remissions IN EXCLUSIVE MODE');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
     let portalOrder = null;
     let portalOrderItems = [];
     if (portalOrderId !== null) {
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
       const result = await client.query(`SELECT o.id,o.status,c.name FROM portal_orders o
         JOIN portal_customers c ON c.id=o.customer_id WHERE o.id=$1 FOR UPDATE OF o`, [portalOrderId]);
       portalOrder = result.rows[0];
@@ -998,6 +1005,7 @@ async function createRemission(input) {
       );
       savedItems.push(saved.rows[0]);
     }
+    await consumeManualGranelForRemission(client, id, detailRows, portalOrderId);
     if (portalOrder) await client.query("UPDATE portal_orders SET status='DESPACHADO',updated_at=NOW() WHERE id=$1", [portalOrderId]);
     await client.query('COMMIT');
     return mapRemission(header.rows[0], savedItems.map(mapRemissionItem));
@@ -1125,6 +1133,7 @@ async function cancelRemission(id, input) {
   try {
     await connection.query('BEGIN');
     await connection.query('LOCK TABLE remissions IN EXCLUSIVE MODE');
+    await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
     const result = await connection.query(
       `UPDATE remissions SET status='ANULADA',cancellation_reason=$1,canceled_at=NOW()
        WHERE id=$2 AND status <> 'ANULADA' RETURNING *`, [reason, id]);
@@ -1132,8 +1141,8 @@ async function cancelRemission(id, input) {
       const exists = await connection.query('SELECT status FROM remissions WHERE id=$1', [id]);
       throw new Error(exists.rows[0] ? 'Esta remisión ya está anulada.' : 'Remisión no encontrada.');
     }
+    await restoreManualGranelForRemission(connection, id);
     if (result.rows[0].portal_order_id != null) {
-      await connection.query("SELECT pg_advisory_xact_lock(hashtext('portal-orders'))");
       const reopened = await connection.query("UPDATE portal_orders SET status='APROBADO',updated_at=NOW() WHERE id=$1 AND status='DESPACHADO' RETURNING id", [result.rows[0].portal_order_id]);
       if (!reopened.rowCount) throw new Error('No se pudo reabrir el pedido del portal vinculado. Revise su estado antes de anular la remisión.');
     }
